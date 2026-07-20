@@ -21,9 +21,12 @@
         tabindex="0"
         aria-label="Animated globe showing Earth changing through geological and human history"
         aria-describedby="globe-instructions"
+        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight + - 0"
       ></canvas>
       <p id="globe-instructions" class="sr-only">
-        Drag in any direction to rotate the globe. When the globe is focused, use the arrow keys to rotate it.
+        Drag in any direction to rotate the globe. Scroll or pinch to zoom. When
+        the globe is focused, use the arrow keys to rotate it, plus and minus to
+        zoom, or zero to reset the zoom.
       </p>
 
       <section
@@ -60,19 +63,19 @@
                 class="scrubber"
                 type="range"
                 min="0"
-                max="1000"
+                max="10000"
                 value="0"
                 step="1"
                 aria-label="Move through Earth history"
                 aria-valuetext="4.54 billion years ago, Earth forms"
               />
               <div class="milestones" aria-hidden="true">
-                <i style="--position: 0%"></i>
-                <i style="--position: 26%"></i>
-                <i style="--position: 50%"></i>
-                <i style="--position: 68%"></i>
-                <i style="--position: 80%"></i>
-                <i style="--position: 100%"></i>
+                <i></i>
+                <i></i>
+                <i></i>
+                <i></i>
+                <i></i>
+                <i></i>
               </div>
             </div>
           </div>
@@ -88,7 +91,6 @@
 
     <noscript>This experience needs JavaScript to animate the globe and timeline.</noscript>
     <script src="continent-model.js"></script>
-    <script src="globe-renderer.js"></script>
-    <script src="app.js"></script>
+    <script type="module" src="bootstrap.js?v=20260720-14"></script>
   </body>
 </html>

@@ -170,6 +170,70 @@
     ];
   }
 
+  function smootherstep(amount) {
+    const value = Math.min(1, Math.max(0, amount));
+    return value * value * value * (value * (value * 6 - 15) + 10);
+  }
+
+  function getFramePhase(progress) {
+    if (progress <= atlas.progress[0]) return 0;
+    for (let index = 0; index < atlas.progress.length - 1; index += 1) {
+      const start = atlas.progress[index];
+      const end = atlas.progress[index + 1];
+      if (progress <= end) {
+        return index + smootherstep((progress - start) / (end - start));
+      }
+    }
+    return atlas.progress.length - 1;
+  }
+
+  function transformPoint(continent, longitude, latitude, frame) {
+    const center = getCenter(continent.points);
+    const offset = getOffset(continent, frame);
+    return {
+      longitude:
+        center[0] +
+        (longitude - center[0]) * frame.scale +
+        offset[0],
+      latitude:
+        center[1] +
+        (latitude - center[1]) * frame.scale +
+        offset[1],
+    };
+  }
+
+  function getHistoricalContinentPoint(
+    continentName,
+    latitude,
+    longitude,
+    progress,
+  ) {
+    const continent = continents.find(({ name }) => name === continentName);
+    if (!continent) return { latitude, longitude };
+
+    const phase = getFramePhase(progress);
+    const firstIndex = Math.floor(phase);
+    const secondIndex = Math.min(firstIndex + 1, frameStates.length - 1);
+    const blend = smootherstep(phase - firstIndex);
+    const first = transformPoint(
+      continent,
+      longitude,
+      latitude,
+      frameStates[firstIndex],
+    );
+    const second = transformPoint(
+      continent,
+      longitude,
+      latitude,
+      frameStates[secondIndex],
+    );
+
+    return {
+      latitude: interpolate(first.latitude, second.latitude, blend),
+      longitude: interpolate(first.longitude, second.longitude, blend),
+    };
+  }
+
   function drawContinent(context, continent, frame, cellX, cellY) {
     const center = getCenter(continent.points);
     const offset = getOffset(continent, frame);
@@ -231,4 +295,5 @@
   window.WORLD_CONTINENTS = continents;
   window.WORLD_CONTINENT_ATLAS = atlas;
   window.createContinentAtlas = createContinentAtlas;
+  window.getHistoricalContinentPoint = getHistoricalContinentPoint;
 })();

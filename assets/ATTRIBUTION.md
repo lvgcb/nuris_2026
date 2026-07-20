@@ -10,3 +10,7 @@ The repository also retains `earth-clouds.jpg` as an attributed source asset, bu
 Earth imagery credit: NASA Earth Observatory / NASA GSFC. Blue Marble data by Reto Stöckli. Black Marble imagery: NASA Earth Observatory.
 
 NASA imagery is used for this educational visualization in accordance with [NASA media usage guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/). NASA does not endorse this project.
+
+# Software
+
+- Three.js 0.184.0 — Copyright © 2010–2026 three.js authors, distributed under the MIT License. The vendored module and license are in `vendor/`.

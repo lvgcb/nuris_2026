@@ -1,0 +1,11 @@
+{
+  "name": "world-view-model",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env server.mjs",
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test": "node tests/choreography-smoke.mjs && node tests/smoke.mjs && node tests/webgl-smoke.mjs"
+  }
+}

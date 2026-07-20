@@ -307,13 +307,19 @@ button {
 .milestones i {
   position: absolute;
   top: 50%;
-  left: var(--position);
   width: 1px;
   height: 0.5rem;
   transform: translate(-50%, -50%);
   border-radius: 0;
   background: var(--control-divider);
 }
+
+.milestones i:nth-child(1) { left: 0%; }
+.milestones i:nth-child(2) { left: 26%; }
+.milestones i:nth-child(3) { left: 50%; }
+.milestones i:nth-child(4) { left: 68%; }
+.milestones i:nth-child(5) { left: 80%; }
+.milestones i:nth-child(6) { left: 100%; }
 
 :focus-visible {
   outline: 2px solid var(--accent);

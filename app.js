@@ -18,8 +18,46 @@
   const TAU = Math.PI * 2;
   const DEG = Math.PI / 180;
   const STAR_DRIFT_SPEED = 3;
+  const MIN_ZOOM = 0.72;
+  const MAX_ZOOM = 2.4;
+  const KEYBOARD_ZOOM_STEP = 1.18;
   const PRESENT_YEAR = 2026;
+  const HISTORY_DURATION_SECONDS = 300;
+  const EVENT_TARGET_SECONDS = 3.2;
+  const EVENT_PREROLL_MINIMUM = 0.0012;
+  const SCRUBBER_SCALE = Number(scrubber.max) || 10_000;
   const integerFormatter = new Intl.NumberFormat("en-US");
+  const eventModeDescriptions = Object.freeze({
+    planetary: "Shown as globe-wide 3D shells changing.",
+    emergence: "Shown as volumetric branches growing from documented sites.",
+    network: "Shown as separate places connecting from both ends along raised links.",
+    movement: "Shown as open route fronts moving along raised paths.",
+    crisis: "Shown as a dim veil and segmented broken rings contracting.",
+    system: "Shown as pylons and cross-braces assembling.",
+  });
+  const eventSceneDescriptions = Object.freeze({
+    planetary_fragments: "Rocky fragments gather around the young Earth.",
+    tectonic_assembly: "Crustal pieces gather or separate across the globe.",
+    ocean_spread: "A low ocean surface spreads across the globe.",
+    ice_advance: "Ice sheets advance across the globe.",
+    climate_shift: "A globe-wide atmospheric layer changes.",
+    cell_colony: "Small cell colonies emerge and divide.",
+    biosphere_growth: "Plant-like forms rise from the surface.",
+    population_emergence: "Small human cohorts emerge at schematic anchors.",
+    material_culture: "Tool-like forms assemble at schematic anchors.",
+    exchange_network: "Goods meet along documented exchange routes.",
+    knowledge_diffusion: "Page-like forms move through documented networks.",
+    maritime_exchange: "Vessels travel along documented sea routes.",
+    orbital_system: "Satellites assemble and orbit above Earth.",
+    population_flow: "Human cohorts move along schematic routes.",
+    settlement_growth: "Settlements assemble and rise.",
+    agricultural_spread: "Cultivated fields spread near settlements.",
+    industrial_rise: "Factory forms assemble near documented sites.",
+    institutional_assembly: "Civic structures assemble into a system.",
+    system_contraction: "Distributed structures contract and dim.",
+    epidemic_response: "Communities dim while response hubs remain visible.",
+    settlement_damage: "Settlements become interrupted and damaged.",
+  });
   const continentFrameProgress =
     window.WORLD_CONTINENT_ATLAS?.progress || [
       0.12, 0.15, 0.18, 0.22,
@@ -48,6 +86,10 @@
     { p: 0.95, years: 226, era: "Industrial age" },
     { p: 1, years: 0, era: "Our world" },
   ];
+
+  let historicalEvents = Object.freeze([]);
+  let activeChoreographyEventId = null;
+  let activeChoreography = null;
 
   const landmasses = window.WORLD_CONTINENTS || [
     {
@@ -158,6 +200,29 @@
     { from: [18, 2], to: [104, 58], bend: [4, -16], color: "oklch(0.67 0.10 205)" },
   ];
 
+  const eventToneStyles = Object.freeze({
+    cool: Object.freeze({
+      core: "oklch(0.94 0.05 225)",
+      halo: "oklch(0.78 0.085 225)",
+      route: "oklch(0.84 0.07 225)",
+    }),
+    gold: Object.freeze({
+      core: "oklch(0.95 0.07 84)",
+      halo: "oklch(0.84 0.105 82)",
+      route: "oklch(0.88 0.08 82)",
+    }),
+    ash: Object.freeze({
+      core: "oklch(0.88 0.03 42)",
+      halo: "oklch(0.72 0.05 42)",
+      route: "oklch(0.78 0.045 42)",
+    }),
+    neutral: Object.freeze({
+      core: "oklch(0.96 0.01 230)",
+      halo: "oklch(0.78 0.022 230)",
+      route: "oklch(0.84 0.018 230)",
+    }),
+  });
+
   const state = {
     width: 0,
     height: 0,
@@ -168,17 +233,26 @@
     direction: 1,
     speedIndex: 1,
     speeds: [0.5, 1, 2, 4],
+    playbackPace: 1,
     longitude: -0.35,
     latitude: -0.16,
     longitudeVelocity: 0,
     latitudeVelocity: 0,
     starOffset: 0,
+    zoom: 1,
+    targetZoom: 1,
     dragging: false,
+    pinching: false,
     scrubbing: false,
     lastPointerX: 0,
     lastPointerY: 0,
     lastTime: performance.now(),
     lastAnnouncement: -1,
+    lastFocusedEvent: null,
+    focusLongitude: 0,
+    focusLatitude: 0,
+    focusUntil: 0,
+    manualRotationUntil: 0,
   };
 
   function seededRandom(seed) {
@@ -200,9 +274,30 @@
     alpha: 0.18 + random() * 0.66,
     phase: random() * TAU,
   }));
+  const activePointers = new Map();
+  let pinchStartDistance = 0;
+  let pinchStartZoom = 1;
 
   function clamp(value, minimum, maximum) {
     return Math.min(maximum, Math.max(minimum, value));
+  }
+
+  function setZoom(nextZoom, announce = false) {
+    state.targetZoom = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
+    if (reduceMotion.matches) state.zoom = state.targetZoom;
+    if (announce) {
+      status.textContent =
+        `Globe zoom: ${Math.round(state.targetZoom * 100)}%.`;
+    }
+  }
+
+  function distanceBetweenPointers() {
+    const pointers = Array.from(activePointers.values());
+    if (pointers.length < 2) return 0;
+    return Math.hypot(
+      pointers[1].x - pointers[0].x,
+      pointers[1].y - pointers[0].y,
+    );
   }
 
   function smoothstep(edge0, edge1, value) {
@@ -214,6 +309,289 @@
     const amount = clamp((value - edge0) / (edge1 - edge0), 0, 1);
     return amount * amount * amount *
       (amount * (amount * 6 - 15) + 10);
+  }
+
+  function progressForYearsAgo(years) {
+    const boundedYears = clamp(
+      Number(years) || 0,
+      0,
+      milestones[0].years,
+    );
+
+    for (let index = 0; index < milestones.length - 1; index += 1) {
+      const start = milestones[index];
+      const end = milestones[index + 1];
+      if (boundedYears <= start.years && boundedYears >= end.years) {
+        const span = start.years - end.years;
+        const local = span > 0
+          ? (start.years - boundedYears) / span
+          : 0;
+        return start.p + (end.p - start.p) * local;
+      }
+    }
+
+    return boundedYears <= 0 ? 1 : 0;
+  }
+
+  function prepareHistoricalEvents(records) {
+    const prepared = records
+      .map((record) => ({
+        ...record,
+        kind: record.kind || "generic",
+        progress: progressForYearsAgo(record.spotlightYearsAgo),
+      }))
+      .sort(
+        (first, second) =>
+          first.progress - second.progress ||
+          first.id.localeCompare(second.id),
+      );
+
+    return Object.freeze(
+      prepared.map((event, index) => {
+        const previousGap = index > 0
+          ? event.progress - prepared[index - 1].progress
+          : Number.POSITIVE_INFINITY;
+        const nextGap = index < prepared.length - 1
+          ? prepared[index + 1].progress - event.progress
+          : Number.POSITIVE_INFINITY;
+        const closestGap = Math.min(previousGap, nextGap);
+        const usableGap = Number.isFinite(closestGap)
+          ? closestGap
+          : 0.012;
+        const resolutionFloor = 0.65 / SCRUBBER_SCALE;
+        const labelWindow = Math.min(
+          0.006,
+          Math.max(resolutionFloor, usableGap * 0.44),
+        );
+        const visualWindow = Math.min(
+          0.009,
+          Math.max(resolutionFloor * 1.2, usableGap * 0.49),
+        );
+        const availableVisualWidth =
+          visualWindow *
+          (index === 0 || index === prepared.length - 1 ? 1 : 2);
+        const slowScale = clamp(
+          (
+            availableVisualWidth *
+            HISTORY_DURATION_SECONDS
+          ) / EVENT_TARGET_SECONDS,
+          0.015,
+          1,
+        );
+
+        return Object.freeze({
+          ...event,
+          labelWindow,
+          visualWindow,
+          slowScale,
+          prerollWindow: Math.max(
+            visualWindow * 3.2,
+            EVENT_PREROLL_MINIMUM,
+          ),
+        });
+      }),
+    );
+  }
+
+  historicalEvents = prepareHistoricalEvents(
+    window.WORLD_TIER1_EVENTS || [],
+  );
+
+  window.addEventListener(
+    "world:choreography-ready",
+    (message) => {
+      const eventId = message?.detail?.eventId;
+      if (!eventId || eventId !== activeChoreographyEventId) {
+        return;
+      }
+      const event = historicalEvents.find(
+        (candidate) => candidate.id === eventId,
+      );
+      if (!event) return;
+      const relative =
+        (state.progress - event.progress) / event.visualWindow;
+      const presence =
+        1 - smootherstep(0.3, 1, Math.abs(relative));
+      if (
+        state.scrubbing ||
+        !state.playing ||
+        presence < 0.2
+      ) {
+        activeChoreography =
+          window.getEventChoreography?.(event) ||
+          activeChoreography;
+      }
+    },
+  );
+
+  function getActiveHistoricalEvent(progress) {
+    let selected = null;
+    let selectedDistance = Number.POSITIVE_INFINITY;
+
+    for (const event of historicalEvents) {
+      const normalizedDistance =
+        Math.abs(progress - event.progress) / event.labelWindow;
+      if (
+        normalizedDistance <= 1 &&
+        normalizedDistance < selectedDistance
+      ) {
+        selected = event;
+        selectedDistance = normalizedDistance;
+      }
+    }
+
+    return selected;
+  }
+
+  function getPlaybackPace(progress) {
+    let pace = 1;
+
+    for (const event of historicalEvents) {
+      const distance = Math.abs(progress - event.progress);
+      if (distance >= event.prerollWindow) continue;
+      const influence =
+        1 -
+        smootherstep(
+          event.visualWindow * 0.8,
+          event.prerollWindow,
+          distance,
+        );
+      pace = Math.min(
+        pace,
+        1 - (1 - event.slowScale) * influence,
+      );
+    }
+
+    return clamp(pace, 0.015, 1);
+  }
+
+  function primeUpcomingChoreography(progress) {
+    if (typeof window.primeEventChoreography !== "function") return;
+    let nearestEvent = null;
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (const event of historicalEvents) {
+      if (event.kind !== "generic") continue;
+      const distance = Math.abs(progress - event.progress);
+      if (
+        distance <= event.prerollWindow &&
+        distance < nearestDistance
+      ) {
+        nearestEvent = event;
+        nearestDistance = distance;
+      }
+    }
+    if (nearestEvent) {
+      window.primeEventChoreography(nearestEvent);
+    }
+  }
+
+  function getHistoricalEventFrame(progress) {
+    let selectedEvent = null;
+    let selectedPresence = 0;
+    let selectedRelative = 0;
+
+    for (const event of historicalEvents) {
+      const relative = (progress - event.progress) / event.visualWindow;
+      const presence =
+        1 - smootherstep(0.3, 1, Math.abs(relative));
+      if (presence > selectedPresence) {
+        selectedEvent = event;
+        selectedPresence = presence;
+        selectedRelative = relative;
+      }
+    }
+
+    if (!selectedEvent || selectedPresence <= 0.001) {
+      activeChoreographyEventId = null;
+      activeChoreography = null;
+      return null;
+    }
+
+    if (selectedEvent.kind === "impact") {
+      activeChoreographyEventId = null;
+      activeChoreography = null;
+      const flash =
+        1 - smootherstep(0, 0.2, Math.abs(selectedRelative));
+      const shockPhase = smootherstep(-0.25, 0.55, selectedRelative);
+      const aftermath =
+        smootherstep(0.02, 0.28, selectedRelative) *
+        (1 - smootherstep(0.48, 1, selectedRelative));
+      const anchor =
+        typeof window.getHistoricalContinentPoint === "function"
+          ? window.getHistoricalContinentPoint(
+            selectedEvent.continent,
+            selectedEvent.latitude,
+            selectedEvent.longitude,
+            progress,
+          )
+          : {
+            latitude: selectedEvent.latitude,
+            longitude: selectedEvent.longitude,
+          };
+
+      return {
+        id: selectedEvent.id,
+        kind: selectedEvent.kind,
+        title: selectedEvent.title,
+        latitude: anchor.latitude,
+        longitude: anchor.longitude,
+        presence: selectedPresence,
+        flash,
+        shockPhase,
+        aftermath,
+      };
+    }
+
+    if (selectedEvent.kind === "war") {
+      activeChoreographyEventId = null;
+      activeChoreography = null;
+      return {
+        id: selectedEvent.id,
+        kind: selectedEvent.kind,
+        title: selectedEvent.title,
+        focus: selectedEvent.focus,
+        theaters: selectedEvent.theaters,
+        damagedAreas: selectedEvent.damagedAreas,
+        missilePaths: selectedEvent.missilePaths,
+        presence: selectedPresence,
+        phase: smootherstep(-0.65, 0.55, selectedRelative),
+        yearPhase: smootherstep(-0.86, 0.86, selectedRelative),
+      };
+    }
+
+    const phase = reduceMotion.matches
+      ? 1
+      : smootherstep(-0.72, 0.72, selectedRelative);
+    if (activeChoreographyEventId !== selectedEvent.id) {
+      activeChoreographyEventId = selectedEvent.id;
+      activeChoreography =
+        window.getEventChoreography?.(selectedEvent) || null;
+    }
+    const choreography = activeChoreography;
+    window.primeEventChoreography?.(selectedEvent);
+
+    return {
+      id: selectedEvent.id,
+      kind: "generic",
+      title: selectedEvent.title,
+      mode: selectedEvent.mode || "system",
+      tone: selectedEvent.tone || "neutral",
+      global: Boolean(selectedEvent.global),
+      focus: selectedEvent.focus || null,
+      flow: selectedEvent.flow || null,
+      sites:
+        selectedEvent.sites?.length
+          ? selectedEvent.sites
+          : selectedEvent.global
+            ? []
+            : selectedEvent.focus
+              ? [selectedEvent.focus]
+              : [],
+      routes: selectedEvent.routes || [],
+      presence: selectedPresence,
+      phase,
+      choreography,
+    };
   }
 
   function continentPhaseForProgress(progress) {
@@ -277,17 +655,135 @@
     return "Present day";
   }
 
+  function focusVector([longitude, latitude]) {
+    const lon = longitude * DEG;
+    const lat = latitude * DEG;
+    const cosLat = Math.cos(lat);
+    return [
+      Math.sin(lon) * cosLat,
+      Math.sin(lat),
+      Math.cos(lon) * cosLat,
+    ];
+  }
+
+  function deriveRepresentativeEventFocus(event) {
+    const candidates = [
+      ...(event.sites || []),
+      ...(event.routes || []).map(
+        (route) => greatCircleCoordinate(route, 0.5),
+      ),
+    ];
+    if (!candidates.length) return null;
+    const vectors = candidates.map(focusVector);
+    const currentVector = focusVector([
+      state.longitude / DEG,
+      state.latitude / DEG,
+    ]);
+    let bestIndex = 0;
+    let bestScore = Number.NEGATIVE_INFINITY;
+
+    for (
+      let candidateIndex = 0;
+      candidateIndex < candidates.length;
+      candidateIndex += 1
+    ) {
+      const candidate = vectors[candidateIndex];
+      let visibleCount = 0;
+      let visibleDepth = 0;
+      for (const point of vectors) {
+        const depth =
+          candidate[0] * point[0] +
+          candidate[1] * point[1] +
+          candidate[2] * point[2];
+        if (depth > 0.12) visibleCount += 1;
+        visibleDepth += Math.max(0, depth);
+      }
+      const currentDepth =
+        candidate[0] * currentVector[0] +
+        candidate[1] * currentVector[1] +
+        candidate[2] * currentVector[2];
+      const score =
+        visibleCount * 10 + visibleDepth + currentDepth * 0.01;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIndex = candidateIndex;
+      }
+    }
+
+    return candidates[bestIndex];
+  }
+
+  function syncHistoricalEventFocus(event) {
+    if (!event) {
+      state.lastFocusedEvent = null;
+      return;
+    }
+    if (event.id === state.lastFocusedEvent) return;
+    state.lastFocusedEvent = event.id;
+
+    if (
+      reduceMotion.matches ||
+      performance.now() < state.manualRotationUntil
+    ) {
+      return;
+    }
+
+    const focus = event.focus ||
+      (event.kind === "impact"
+        ? [event.longitude, event.latitude]
+        : event.kind === "war"
+          ? [20, 22]
+          : deriveRepresentativeEventFocus(event));
+    if (!focus) return;
+
+    state.focusLongitude = focus[0] * DEG;
+    state.focusLatitude = focus[1] * DEG;
+    state.focusUntil = performance.now() + 4200;
+  }
+
   function updateReadout(forceAnnouncement = false) {
     const moment = getMilestone(state.progress);
-    const timeText = formatTime(moment.years);
+    const event = getActiveHistoricalEvent(state.progress);
+    syncHistoricalEventFocus(event);
+    const years = event ? event.spotlightYearsAgo : moment.years;
+    const era = event ? event.title : moment.era;
+    const accessibleEra = event?.accessibleTitle || era;
+    const timeText = event?.timeLabel || formatTime(years);
     timeValue.textContent = timeText;
-    eraValue.textContent = moment.era;
-    scrubber.setAttribute("aria-valuetext", `${timeText}, ${moment.era}`);
+    eraValue.textContent = era;
+    scrubber.setAttribute(
+      "aria-valuetext",
+      `${timeText}, ${accessibleEra}`,
+    );
 
     const announcementBucket = Math.floor(state.progress * 20);
-    if (forceAnnouncement || announcementBucket !== state.lastAnnouncement) {
-      status.textContent = `${timeText}. ${moment.era}.`;
-      state.lastAnnouncement = announcementBucket;
+    const announcementKey = event
+      ? `event:${event.id}`
+      : `period:${announcementBucket}`;
+    if (forceAnnouncement || announcementKey !== state.lastAnnouncement) {
+      const choreography =
+        event && event.kind === "generic"
+          ? event.id === activeChoreographyEventId
+            ? activeChoreography
+            : window.getEventChoreography?.(event)
+          : null;
+      const description = event?.accessibleDescription
+        ? ` ${event.accessibleDescription}`
+        : event
+          ? [
+            choreography &&
+            eventSceneDescriptions[choreography.scene]
+              ? ` ${eventSceneDescriptions[choreography.scene]}`
+              : eventModeDescriptions[event.mode]
+                ? ` ${eventModeDescriptions[event.mode]}`
+              : "",
+            event.sites?.length || event.routes?.length
+              ? " Map positions and routes are schematic classroom anchors."
+              : "",
+          ].join("")
+          : "";
+      status.textContent = `${timeText}. ${accessibleEra}.${description}`;
+      state.lastAnnouncement = announcementKey;
     }
   }
 
@@ -295,7 +791,7 @@
     const percent = `${clamp(progress, 0, 1) * 100}%`;
     scrubber.style.setProperty("--progress", percent);
     if (!state.scrubbing) {
-      scrubber.value = String(Math.round(progress * 1000));
+      scrubber.value = String(Math.round(progress * SCRUBBER_SCALE));
     }
   }
 
@@ -496,8 +992,11 @@
     context.restore();
   }
 
-  function drawDirectionalFlows(globe) {
-    const alpha = smoothstep(0.14, 0.32, state.progress) * 0.52;
+  function drawDirectionalFlows(globe, eventPresence = 0) {
+    const alpha =
+      smoothstep(0.14, 0.32, state.progress) *
+      0.52 *
+      (1 - clamp(eventPresence, 0, 1) * 0.88);
     if (alpha <= 0.001) return;
 
     context.save();
@@ -655,6 +1154,1187 @@
     context.restore();
   }
 
+  function getSurfaceRingPoints(longitude, latitude, angularRadius) {
+    const centerLongitude = longitude * DEG;
+    const centerLatitude = latitude * DEG;
+    const sinCenterLatitude = Math.sin(centerLatitude);
+    const cosCenterLatitude = Math.cos(centerLatitude);
+    const sinRadius = Math.sin(angularRadius);
+    const cosRadius = Math.cos(angularRadius);
+    const points = [];
+
+    for (let index = 0; index <= 96; index += 1) {
+      const bearing = (index / 96) * TAU;
+      const latitudeAtBearing = Math.asin(
+        sinCenterLatitude * cosRadius +
+        cosCenterLatitude * sinRadius * Math.cos(bearing),
+      );
+      const longitudeAtBearing =
+        centerLongitude +
+        Math.atan2(
+          Math.sin(bearing) * sinRadius * cosCenterLatitude,
+          cosRadius - sinCenterLatitude * Math.sin(latitudeAtBearing),
+        );
+      points.push(
+        worldPoint(longitudeAtBearing / DEG, latitudeAtBearing / DEG),
+      );
+    }
+
+    return points;
+  }
+
+  function strokeVisibleSurfaceRing(points, globe) {
+    const firstHidden = points.findIndex((point) => point.z <= 0.01);
+    context.beginPath();
+
+    if (firstHidden === -1) {
+      context.moveTo(
+        globe.x + points[0].x * globe.radius,
+        globe.y - points[0].y * globe.radius,
+      );
+      for (let index = 1; index < points.length; index += 1) {
+        context.lineTo(
+          globe.x + points[index].x * globe.radius,
+          globe.y - points[index].y * globe.radius,
+        );
+      }
+      context.closePath();
+      context.stroke();
+      return;
+    }
+
+    let drawing = false;
+    for (let offset = 1; offset <= points.length; offset += 1) {
+      const point = points[(firstHidden + offset) % points.length];
+      if (point.z <= 0.01) {
+        drawing = false;
+        continue;
+      }
+      const x = globe.x + point.x * globe.radius;
+      const y = globe.y - point.y * globe.radius;
+      if (!drawing) {
+        context.moveTo(x, y);
+        drawing = true;
+      } else {
+        context.lineTo(x, y);
+      }
+    }
+    context.stroke();
+  }
+
+  function drawImpactEvent(globe, event) {
+    const motion = reduceMotion.matches ? 0 : 1;
+    const visibleEffect = Math.max(
+      event.presence,
+      event.flash,
+      event.aftermath * motion,
+    );
+    if (visibleEffect <= 0.001) return;
+
+    context.save();
+    context.beginPath();
+    context.arc(globe.x, globe.y, globe.radius - 0.5, 0, TAU);
+    context.clip();
+
+    if (event.aftermath > 0.001 && motion > 0) {
+      context.fillStyle =
+        `oklch(0.035 0.008 75 / ${event.aftermath * 0.34})`;
+      context.fillRect(
+        globe.x - globe.radius,
+        globe.y - globe.radius,
+        globe.radius * 2,
+        globe.radius * 2,
+      );
+    }
+
+    const site = worldPoint(event.longitude, event.latitude);
+    if (site.z > 0.01) {
+      const x = globe.x + site.x * globe.radius;
+      const y = globe.y - site.y * globe.radius;
+      const glowRadius = globe.radius * (0.025 + event.flash * 0.07);
+      const glow = context.createRadialGradient(x, y, 0, x, y, glowRadius);
+      glow.addColorStop(
+        0,
+        `oklch(0.97 0.035 84 / ${Math.min(1, event.flash + event.presence * 0.38)})`,
+      );
+      glow.addColorStop(
+        0.18,
+        `oklch(0.82 0.15 82 / ${event.flash * 0.88})`,
+      );
+      glow.addColorStop(1, "oklch(0.82 0.15 82 / 0)");
+      context.globalCompositeOperation = "screen";
+      context.fillStyle = glow;
+      context.beginPath();
+      context.arc(x, y, glowRadius, 0, TAU);
+      context.fill();
+    }
+
+    const ringStrength =
+      event.presence *
+      motion *
+      smootherstep(0.035, 0.22, event.shockPhase);
+    if (ringStrength > 0.001) {
+      context.globalCompositeOperation = "screen";
+      context.lineCap = "round";
+      context.lineWidth = Math.max(0.9, globe.radius * 0.0035);
+      context.strokeStyle =
+        `oklch(0.82 0.15 82 / ${ringStrength * 0.46})`;
+      strokeVisibleSurfaceRing(
+        getSurfaceRingPoints(
+          event.longitude,
+          event.latitude,
+          0.025 + event.shockPhase * 0.42,
+        ),
+        globe,
+      );
+      context.lineWidth = Math.max(0.7, globe.radius * 0.002);
+      context.strokeStyle =
+        `oklch(0.88 0.08 82 / ${ringStrength * 0.18})`;
+      strokeVisibleSurfaceRing(
+        getSurfaceRingPoints(
+          event.longitude,
+          event.latitude,
+          0.02 + event.shockPhase * 0.72,
+        ),
+        globe,
+      );
+    }
+
+    context.restore();
+  }
+
+  function drawWarEvent(globe, event) {
+    if (event.presence <= 0.001) return;
+    const damageGrowth = smootherstep(0.04, 0.86, event.yearPhase);
+
+    context.save();
+    context.beginPath();
+    context.arc(globe.x, globe.y, globe.radius - 0.5, 0, TAU);
+    context.clip();
+
+    context.fillStyle =
+      `oklch(0.16 0.006 230 / ${event.presence * 0.12})`;
+    context.fillRect(
+      globe.x - globe.radius,
+      globe.y - globe.radius,
+      globe.radius * 2,
+      globe.radius * 2,
+    );
+
+    context.globalCompositeOperation = "source-over";
+    for (const [areaIndex, area] of event.damagedAreas.entries()) {
+      const point = worldPoint(area[0], area[1]);
+      if (point.z <= 0.01) continue;
+      const x = globe.x + point.x * globe.radius;
+      const y = globe.y - point.y * globe.radius;
+      const perspective = 0.55 + point.z * 0.45;
+      const radius =
+        globe.radius *
+        (0.038 + damageGrowth * 0.078) *
+        perspective;
+      const shadow = context.createRadialGradient(
+        x,
+        y,
+        radius * 0.08,
+        x,
+        y,
+        radius,
+      );
+      shadow.addColorStop(
+        0,
+        `oklch(0.09 0.012 45 / ${event.presence * damageGrowth * 0.66})`,
+      );
+      shadow.addColorStop(
+        0.54,
+        `oklch(0.14 0.010 45 / ${event.presence * damageGrowth * 0.34})`,
+      );
+      shadow.addColorStop(1, "oklch(0.12 0.008 45 / 0)");
+      context.fillStyle = shadow;
+      context.beginPath();
+      context.arc(x, y, radius, 0, TAU);
+      context.fill();
+
+      for (let blotchIndex = 0; blotchIndex < 7; blotchIndex += 1) {
+        const seed = areaIndex * 11.7 + blotchIndex * 2.41;
+        const angle = seed * 2.17;
+        const distance =
+          radius * (0.12 + (Math.sin(seed * 1.73) * 0.5 + 0.5) * 0.52);
+        const blotchX = x + Math.cos(angle) * distance;
+        const blotchY = y + Math.sin(angle) * distance * 0.72;
+        const blotchRadius =
+          radius * (0.10 + (Math.cos(seed * 1.31) * 0.5 + 0.5) * 0.14);
+        const blotch = context.createRadialGradient(
+          blotchX,
+          blotchY,
+          0,
+          blotchX,
+          blotchY,
+          blotchRadius,
+        );
+        blotch.addColorStop(
+          0,
+          `oklch(0.065 0.014 45 / ${event.presence * damageGrowth * 0.58})`,
+        );
+        blotch.addColorStop(1, "oklch(0.10 0.010 45 / 0)");
+        context.fillStyle = blotch;
+        context.beginPath();
+        context.arc(blotchX, blotchY, blotchRadius, 0, TAU);
+        context.fill();
+      }
+    }
+
+    const missilePresence =
+      event.presence * smoothstep(0.72, 0.82, event.yearPhase);
+    if (missilePresence > 0.001) {
+      context.globalCompositeOperation = "screen";
+      context.lineCap = "round";
+      context.lineJoin = "round";
+
+      for (const [routeIndex, route] of event.missilePaths.entries()) {
+        const travel = reduceMotion.matches
+          ? 1
+          : routeIndex === 0
+            ? smootherstep(0.72, 0.93, event.yearPhase)
+            : smootherstep(0.88, 1, event.yearPhase);
+        context.beginPath();
+        let pathVisible = false;
+        const steps = 36;
+        const finalStep = Math.max(1, Math.ceil(steps * travel));
+
+        for (let step = 0; step <= finalStep; step += 1) {
+          const amount = Math.min(step / steps, travel);
+          const longitude = route[0] + (route[2] - route[0]) * amount;
+          const latitude = route[1] + (route[3] - route[1]) * amount;
+          const point = worldPoint(longitude, latitude);
+          if (point.z <= 0.01) {
+            pathVisible = false;
+            continue;
+          }
+
+          const x = globe.x + point.x * globe.radius;
+          const y = globe.y - point.y * globe.radius;
+          if (pathVisible) {
+            context.lineTo(x, y);
+          } else {
+            context.moveTo(x, y);
+            pathVisible = true;
+          }
+        }
+
+        context.lineWidth = Math.max(2.8, globe.radius * 0.009);
+        context.strokeStyle =
+          `oklch(0.64 0.09 45 / ${missilePresence * 0.15})`;
+        context.stroke();
+        context.lineWidth = Math.max(1.1, globe.radius * 0.0034);
+        context.strokeStyle =
+          `oklch(0.72 0.10 45 / ${missilePresence * 0.74})`;
+        context.stroke();
+
+        const headLongitude = route[0] + (route[2] - route[0]) * travel;
+        const headLatitude = route[1] + (route[3] - route[1]) * travel;
+        const head = worldPoint(headLongitude, headLatitude);
+        if (head.z <= 0.01) continue;
+
+        const previousAmount = Math.max(0, travel - 0.04);
+        const previous = worldPoint(
+          route[0] + (route[2] - route[0]) * previousAmount,
+          route[1] + (route[3] - route[1]) * previousAmount,
+        );
+        const headX = globe.x + head.x * globe.radius;
+        const headY = globe.y - head.y * globe.radius;
+        const previousX = globe.x + previous.x * globe.radius;
+        const previousY = globe.y - previous.y * globe.radius;
+        const angle = Math.atan2(headY - previousY, headX - previousX);
+        const headSize = Math.max(2.8, globe.radius * 0.008);
+        const headGlow = context.createRadialGradient(
+          headX,
+          headY,
+          0,
+          headX,
+          headY,
+          headSize * 2.8,
+        );
+        headGlow.addColorStop(
+          0,
+          `oklch(0.78 0.11 45 / ${missilePresence * 0.72})`,
+        );
+        headGlow.addColorStop(1, "oklch(0.64 0.09 45 / 0)");
+        context.fillStyle = headGlow;
+        context.beginPath();
+        context.arc(headX, headY, headSize * 2.8, 0, TAU);
+        context.fill();
+
+        context.save();
+        context.translate(headX, headY);
+        context.rotate(angle);
+        context.fillStyle =
+          `oklch(0.86 0.06 45 / ${missilePresence * 0.92})`;
+        context.beginPath();
+        context.moveTo(headSize, 0);
+        context.lineTo(-headSize * 0.62, headSize * 0.42);
+        context.lineTo(-headSize * 0.36, 0);
+        context.lineTo(-headSize * 0.62, -headSize * 0.42);
+        context.closePath();
+        context.fill();
+        context.restore();
+      }
+    }
+
+    context.restore();
+  }
+
+  function greatCircleCoordinate(route, amount) {
+    const startLongitude = route[0] * DEG;
+    const startLatitude = route[1] * DEG;
+    const endLongitude = route[2] * DEG;
+    const endLatitude = route[3] * DEG;
+    const start = [
+      Math.sin(startLongitude) * Math.cos(startLatitude),
+      Math.sin(startLatitude),
+      Math.cos(startLongitude) * Math.cos(startLatitude),
+    ];
+    const end = [
+      Math.sin(endLongitude) * Math.cos(endLatitude),
+      Math.sin(endLatitude),
+      Math.cos(endLongitude) * Math.cos(endLatitude),
+    ];
+    const angle = Math.acos(
+      clamp(
+        start[0] * end[0] +
+        start[1] * end[1] +
+        start[2] * end[2],
+        -1,
+        1,
+      ),
+    );
+    const sinAngle = Math.sin(angle);
+    const firstWeight = sinAngle > 0.0001
+      ? Math.sin((1 - amount) * angle) / sinAngle
+      : 1 - amount;
+    const secondWeight = sinAngle > 0.0001
+      ? Math.sin(amount * angle) / sinAngle
+      : amount;
+    const vector = [
+      start[0] * firstWeight + end[0] * secondWeight,
+      start[1] * firstWeight + end[1] * secondWeight,
+      start[2] * firstWeight + end[2] * secondWeight,
+    ];
+    const length = Math.hypot(vector[0], vector[1], vector[2]) || 1;
+    const normalized = vector.map((component) => component / length);
+
+    return [
+      Math.atan2(normalized[0], normalized[2]) / DEG,
+      Math.asin(clamp(normalized[1], -1, 1)) / DEG,
+    ];
+  }
+
+  function eventColor(color, opacity) {
+    return color.replace(")", ` / ${clamp(opacity, 0, 1)})`);
+  }
+
+  function projectEventSite(globe, site) {
+    const point = worldPoint(site[0], site[1]);
+    if (point.z <= 0.012) return null;
+    return {
+      x: globe.x + point.x * globe.radius,
+      y: globe.y - point.y * globe.radius,
+      z: point.z,
+      perspective: 0.72 + point.z * 0.28,
+    };
+  }
+
+  function drawEventSphere(
+    x,
+    y,
+    radius,
+    coreColor,
+    haloColor,
+    opacity,
+  ) {
+    if (radius <= 0 || opacity <= 0.001) return;
+    context.save();
+    context.globalCompositeOperation = "source-over";
+    context.fillStyle = `oklch(0.018 0 0 / ${opacity * 0.52})`;
+    context.beginPath();
+    context.arc(
+      x + radius * 0.16,
+      y + radius * 0.18,
+      radius,
+      0,
+      TAU,
+    );
+    context.fill();
+
+    context.globalCompositeOperation = "screen";
+    const volume = context.createRadialGradient(
+      x - radius * 0.34,
+      y - radius * 0.38,
+      Math.max(0.5, radius * 0.06),
+      x,
+      y,
+      radius,
+    );
+    volume.addColorStop(0, eventColor(coreColor, opacity));
+    volume.addColorStop(
+      0.48,
+      eventColor(haloColor, opacity * 0.72),
+    );
+    volume.addColorStop(
+      1,
+      eventColor(haloColor, opacity * 0.08),
+    );
+    context.fillStyle = volume;
+    context.beginPath();
+    context.arc(x, y, radius, 0, TAU);
+    context.fill();
+    context.restore();
+  }
+
+  function drawEventField(globe, color, opacity, dark = false) {
+    const field = context.createRadialGradient(
+      globe.x - globe.radius * 0.2,
+      globe.y - globe.radius * 0.25,
+      globe.radius * 0.08,
+      globe.x,
+      globe.y,
+      globe.radius,
+    );
+    field.addColorStop(
+      0,
+      dark
+        ? `oklch(0.055 0.008 45 / ${opacity})`
+        : eventColor(color, opacity),
+    );
+    field.addColorStop(
+      1,
+      dark
+        ? `oklch(0.02 0.004 45 / ${opacity * 0.72})`
+        : eventColor(color, 0),
+    );
+    context.fillStyle = field;
+    context.fillRect(
+      globe.x - globe.radius,
+      globe.y - globe.radius,
+      globe.radius * 2,
+      globe.radius * 2,
+    );
+  }
+
+  function strokeEventRoute(
+    globe,
+    route,
+    progress,
+    color,
+    opacity,
+    width,
+    dash = [],
+    reverse = false,
+  ) {
+    const boundedProgress = clamp(progress, 0, 1);
+    const steps = 48;
+    const finalStep = Math.max(
+      2,
+      Math.ceil(steps * boundedProgress),
+    );
+    let drawing = false;
+    let head = null;
+    let previousHead = null;
+
+    context.beginPath();
+    context.setLineDash(dash);
+    for (let step = 0; step <= finalStep; step += 1) {
+      const routeAmount = Math.min(
+        step / steps,
+        boundedProgress,
+      );
+      const amount = reverse ? 1 - routeAmount : routeAmount;
+      const coordinate = greatCircleCoordinate(route, amount);
+      const point = worldPoint(coordinate[0], coordinate[1]);
+      if (point.z <= 0.012) {
+        drawing = false;
+        continue;
+      }
+      const projected = {
+        x: globe.x + point.x * globe.radius,
+        y: globe.y - point.y * globe.radius,
+      };
+      if (drawing) {
+        context.lineTo(projected.x, projected.y);
+      } else {
+        context.moveTo(projected.x, projected.y);
+        drawing = true;
+      }
+      previousHead = head;
+      head = projected;
+    }
+    context.save();
+    context.globalCompositeOperation = "source-over";
+    context.strokeStyle = `oklch(0.018 0 0 / ${opacity * 0.68})`;
+    context.lineWidth = width * 2.45;
+    context.shadowColor = eventColor(color, opacity * 0.2);
+    context.shadowBlur = width * 2.8;
+    context.stroke();
+    context.restore();
+
+    context.strokeStyle = eventColor(color, opacity);
+    context.lineWidth = width * 1.18;
+    context.stroke();
+    context.save();
+    context.translate(-width * 0.18, -width * 0.22);
+    context.strokeStyle = eventColor(color, opacity * 0.46);
+    context.lineWidth = Math.max(0.75, width * 0.34);
+    context.stroke();
+    context.restore();
+    context.setLineDash([]);
+
+    if (!head || !previousHead) return null;
+    return {
+      ...head,
+      angle: Math.atan2(
+        head.y - previousHead.y,
+        head.x - previousHead.x,
+      ),
+    };
+  }
+
+  function drawPlanetaryEvent(globe, event, tone) {
+    context.globalCompositeOperation = "screen";
+    const breath = Math.sin(event.phase * Math.PI);
+    drawEventField(
+      globe,
+      tone.halo,
+      event.presence * (0.075 + breath * 0.085),
+    );
+
+    const sweepX =
+      globe.x -
+      globe.radius * 1.35 +
+      globe.radius * 2.7 * event.phase;
+    const sweep = context.createLinearGradient(
+      sweepX - globe.radius * 0.28,
+      globe.y,
+      sweepX + globe.radius * 0.28,
+      globe.y,
+    );
+    sweep.addColorStop(0, eventColor(tone.halo, 0));
+    sweep.addColorStop(
+      0.5,
+      eventColor(tone.core, event.presence * 0.3),
+    );
+    sweep.addColorStop(1, eventColor(tone.halo, 0));
+    context.fillStyle = sweep;
+    context.fillRect(
+      globe.x - globe.radius,
+      globe.y - globe.radius,
+      globe.radius * 2,
+      globe.radius * 2,
+    );
+
+    context.strokeStyle = eventColor(
+      tone.halo,
+      event.presence * (0.28 + breath * 0.12),
+    );
+    context.lineWidth = Math.max(1.5, globe.radius * 0.007);
+    context.beginPath();
+    context.arc(
+      globe.x,
+      globe.y,
+      globe.radius * (0.965 + event.phase * 0.025),
+      0,
+      TAU,
+    );
+    context.stroke();
+  }
+
+  function drawEmergenceEvent(globe, event, tone) {
+    context.globalCompositeOperation = "screen";
+    if (event.global) {
+      drawEventField(globe, tone.halo, event.presence * 0.04);
+    }
+
+    const reveal = smootherstep(0.02, 0.48, event.phase);
+    if (!event.sites.length) {
+      const radius = globe.radius * 0.105;
+      const separation = radius * 0.72 * reveal;
+      for (const direction of [-1, 1]) {
+        drawEventSphere(
+          globe.x + separation * direction,
+          globe.y,
+          radius * (0.5 + reveal * 0.5),
+          tone.core,
+          tone.halo,
+          event.presence * reveal * 0.82,
+        );
+        drawEventSphere(
+          globe.x + separation * direction,
+          globe.y,
+          Math.max(2, globe.radius * 0.008),
+          tone.core,
+          tone.core,
+          event.presence * reveal,
+        );
+      }
+    }
+
+    for (const site of event.sites) {
+      const point = projectEventSite(globe, site);
+      if (!point || reveal <= 0.001) continue;
+      const opacity = event.presence * reveal;
+      const coreRadius =
+        Math.max(3, globe.radius * 0.01) * point.perspective;
+      const branchLength =
+        globe.radius * 0.055 * point.perspective * reveal;
+      context.strokeStyle = eventColor(
+        tone.halo,
+        opacity * 0.95,
+      );
+      context.lineWidth = Math.max(1.5, globe.radius * 0.004);
+      for (let branch = 0; branch < 3; branch += 1) {
+        const angle = branch * TAU / 3 - Math.PI * 0.5;
+        const endX = point.x + Math.cos(angle) * branchLength;
+        const endY = point.y + Math.sin(angle) * branchLength;
+        context.beginPath();
+        context.moveTo(point.x, point.y);
+        context.lineTo(endX, endY);
+        context.stroke();
+        drawEventSphere(
+          endX,
+          endY,
+          Math.max(1.8, coreRadius * 0.48),
+          tone.core,
+          tone.halo,
+          opacity * 0.76,
+        );
+      }
+      drawEventSphere(
+        point.x,
+        point.y,
+        coreRadius * (0.28 + reveal * 0.72),
+        tone.core,
+        tone.halo,
+        opacity,
+      );
+    }
+
+    const branchReveal = smootherstep(0.42, 0.72, event.phase);
+    for (const route of event.routes) {
+      strokeEventRoute(
+        globe,
+        route,
+        1,
+        tone.route,
+        event.presence * branchReveal * 0.5,
+        Math.max(1.5, globe.radius * 0.0038),
+      );
+    }
+  }
+
+  function drawNetworkEvent(globe, event, tone) {
+    context.globalCompositeOperation = "screen";
+    if (event.global) {
+      drawEventField(globe, tone.halo, event.presence * 0.03);
+    }
+
+    const connection = smootherstep(0.08, 0.54, event.phase);
+    for (const route of event.routes) {
+      strokeEventRoute(
+        globe,
+        route,
+        connection * 0.5,
+        tone.route,
+        event.presence * 0.74,
+        Math.max(1.5, globe.radius * 0.004),
+      );
+      strokeEventRoute(
+        globe,
+        route,
+        connection * 0.5,
+        tone.route,
+        event.presence * 0.74,
+        Math.max(1.5, globe.radius * 0.004),
+        [],
+        true,
+      );
+
+      const joined = smootherstep(0.42, 0.62, event.phase);
+      const midpoint = projectEventSite(
+        globe,
+        greatCircleCoordinate(route, 0.5),
+      );
+      if (midpoint && joined > 0.001) {
+        const size =
+          Math.max(3.5, globe.radius * 0.009) *
+          midpoint.perspective *
+          (1.7 - joined * 0.7);
+        context.strokeStyle = eventColor(
+          tone.core,
+          event.presence * joined * 0.98,
+        );
+        context.lineWidth = Math.max(1.5, globe.radius * 0.004);
+        context.beginPath();
+        context.moveTo(midpoint.x, midpoint.y - size);
+        context.lineTo(midpoint.x + size, midpoint.y);
+        context.lineTo(midpoint.x, midpoint.y + size);
+        context.lineTo(midpoint.x - size, midpoint.y);
+        context.closePath();
+        context.stroke();
+      }
+    }
+
+    for (const site of event.sites) {
+      const point = projectEventSite(globe, site);
+      if (!point) continue;
+      const radius =
+        Math.max(3.4, globe.radius * 0.011) * point.perspective;
+      const nodeOpacity =
+        event.presence *
+        smootherstep(0.02, 0.2, event.phase);
+      context.save();
+      context.translate(point.x, point.y);
+      context.scale(1, 0.62);
+      context.globalCompositeOperation = "source-over";
+      context.strokeStyle = `oklch(0.018 0 0 / ${nodeOpacity * 0.7})`;
+      context.lineWidth = Math.max(3, globe.radius * 0.009);
+      context.beginPath();
+      context.arc(0, 0, radius, 0, TAU);
+      context.stroke();
+      context.globalCompositeOperation = "screen";
+      context.strokeStyle = eventColor(
+        tone.halo,
+        nodeOpacity * 0.95,
+      );
+      context.lineWidth = Math.max(1.5, globe.radius * 0.004);
+      context.stroke();
+      context.restore();
+      drawEventSphere(
+        point.x,
+        point.y,
+        radius * 0.34,
+        tone.core,
+        tone.halo,
+        nodeOpacity * 0.9,
+      );
+    }
+  }
+
+  function drawMovementEvent(globe, event, tone) {
+    context.globalCompositeOperation = "screen";
+    if (event.global) {
+      drawEventField(globe, tone.halo, event.presence * 0.03);
+    }
+
+    if (!event.routes.length) {
+      const diverging = event.flow === "diverge";
+      for (const yFactor of [-0.28, 0.28]) {
+        for (const side of [-1, 1]) {
+          const startX = diverging ? 0.18 * side : 0.82 * side;
+          const endX = diverging ? 0.82 * side : 0.18 * side;
+          const x = globe.x + globe.radius * (
+            startX + (endX - startX) * event.phase
+          );
+          const y = globe.y + globe.radius * yFactor;
+          const direction = Math.sign(endX - startX);
+          const size = Math.max(8, globe.radius * 0.038);
+          context.strokeStyle = eventColor(
+            tone.route,
+            event.presence * 0.9,
+          );
+          context.lineWidth = Math.max(1.75, globe.radius * 0.005);
+          context.beginPath();
+          context.moveTo(
+            x - direction * size,
+            y - size * 0.62,
+          );
+          context.lineTo(x, y);
+          context.lineTo(
+            x - direction * size,
+            y + size * 0.62,
+          );
+          context.save();
+          context.globalCompositeOperation = "source-over";
+          context.strokeStyle =
+            `oklch(0.018 0 0 / ${event.presence * 0.72})`;
+          context.lineWidth = Math.max(
+            4,
+            globe.radius * 0.012,
+          );
+          context.stroke();
+          context.restore();
+          context.strokeStyle = eventColor(
+            tone.route,
+            event.presence * 0.9,
+          );
+          context.lineWidth = Math.max(
+            1.75,
+            globe.radius * 0.005,
+          );
+          context.stroke();
+        }
+      }
+    }
+
+    for (const [routeIndex, route] of event.routes.entries()) {
+      const travel = smootherstep(
+        0.02 + routeIndex * 0.025,
+        Math.min(0.82, 0.62 + routeIndex * 0.025),
+        event.phase,
+      );
+      const head = strokeEventRoute(
+        globe,
+        route,
+        travel,
+        tone.route,
+        event.presence * 0.84,
+        Math.max(1.75, globe.radius * 0.0055),
+      );
+      if (!head) continue;
+      const frontSize = Math.max(6, globe.radius * 0.02);
+      context.strokeStyle = eventColor(
+        tone.core,
+        event.presence * 0.88,
+      );
+      context.lineWidth = Math.max(1.75, globe.radius * 0.005);
+      const backX =
+        head.x - Math.cos(head.angle) * frontSize;
+      const backY =
+        head.y - Math.sin(head.angle) * frontSize;
+      const sideX =
+        Math.cos(head.angle + Math.PI * 0.5) * frontSize * 0.62;
+      const sideY =
+        Math.sin(head.angle + Math.PI * 0.5) * frontSize * 0.62;
+      context.beginPath();
+      context.moveTo(backX + sideX, backY + sideY);
+      context.lineTo(head.x, head.y);
+      context.lineTo(backX - sideX, backY - sideY);
+      context.save();
+      context.globalCompositeOperation = "source-over";
+      context.strokeStyle =
+        `oklch(0.018 0 0 / ${event.presence * 0.72})`;
+      context.lineWidth = Math.max(4, globe.radius * 0.012);
+      context.stroke();
+      context.restore();
+      context.strokeStyle = eventColor(
+        tone.core,
+        event.presence * 0.92,
+      );
+      context.lineWidth = Math.max(
+        1.75,
+        globe.radius * 0.005,
+      );
+      context.stroke();
+    }
+
+    const destinationReveal = smootherstep(0.52, 0.72, event.phase);
+    for (const site of event.sites) {
+      const point = projectEventSite(globe, site);
+      if (!point) continue;
+      context.strokeStyle = eventColor(
+        tone.halo,
+        event.presence * destinationReveal * 0.72,
+      );
+      context.lineWidth = Math.max(1.5, globe.radius * 0.004);
+      context.beginPath();
+      context.arc(
+        point.x,
+        point.y,
+        Math.max(4.5, globe.radius * 0.016) * point.perspective,
+        0,
+        TAU,
+      );
+      context.stroke();
+    }
+  }
+
+  function drawCrisisEvent(globe, event, tone) {
+    context.globalCompositeOperation = "source-over";
+    drawEventField(
+      globe,
+      tone.halo,
+      event.presence * (
+        event.global
+          ? 0.12 + smootherstep(0.12, 0.56, event.phase) * 0.08
+          : 0.055
+      ),
+      true,
+    );
+
+    const routeWithdrawal =
+      1 - smootherstep(0.46, 0.92, event.phase);
+    for (const route of event.routes) {
+      strokeEventRoute(
+        globe,
+        route,
+        1,
+        tone.route,
+        event.presence * (0.28 + routeWithdrawal * 0.24),
+        Math.max(1.75, globe.radius * 0.0045),
+        [Math.max(2, globe.radius * 0.012), Math.max(3, globe.radius * 0.018)],
+      );
+    }
+
+    const collapse = smootherstep(0.04, 0.6, event.phase);
+    if (!event.sites.length) {
+      const globalRadius =
+        globe.radius * (0.72 - collapse * 0.3);
+      context.strokeStyle = eventColor(
+        tone.core,
+        event.presence * 0.82,
+      );
+      context.lineWidth = Math.max(2, globe.radius * 0.006);
+      for (let section = 0; section < 4; section += 1) {
+        context.beginPath();
+        context.arc(
+          globe.x,
+          globe.y,
+          globalRadius,
+          section * Math.PI * 0.5 + 0.18,
+          (section + 1) * Math.PI * 0.5 - 0.18,
+        );
+        context.save();
+        context.strokeStyle =
+          `oklch(0.018 0 0 / ${event.presence * 0.76})`;
+        context.lineWidth = Math.max(5, globe.radius * 0.014);
+        context.stroke();
+        context.restore();
+        context.strokeStyle = eventColor(
+          tone.core,
+          event.presence * 0.82,
+        );
+        context.lineWidth = Math.max(2, globe.radius * 0.006);
+        context.stroke();
+      }
+    }
+
+    for (const site of event.sites) {
+      const point = projectEventSite(globe, site);
+      if (!point) continue;
+      const scale = 3 - collapse * 2.15;
+      const contractionRadius =
+        Math.max(3, globe.radius * 0.026 * scale) *
+        point.perspective;
+      context.strokeStyle = eventColor(
+        tone.halo,
+        event.presence * 0.95,
+      );
+      context.lineWidth = Math.max(2, globe.radius * 0.005);
+      for (let section = 0; section < 4; section += 1) {
+        const start = section * Math.PI * 0.5 + 0.2;
+        const end = (section + 1) * Math.PI * 0.5 - 0.2;
+        context.beginPath();
+        context.arc(
+          point.x,
+          point.y,
+          contractionRadius,
+          start,
+          end,
+        );
+        context.save();
+        context.strokeStyle =
+          `oklch(0.018 0 0 / ${event.presence * 0.72})`;
+        context.lineWidth = Math.max(5, globe.radius * 0.013);
+        context.stroke();
+        context.restore();
+        context.strokeStyle = eventColor(
+          tone.halo,
+          event.presence * 0.95,
+        );
+        context.lineWidth = Math.max(2, globe.radius * 0.005);
+        context.stroke();
+      }
+    }
+  }
+
+  function drawSystemEvent(globe, event, tone) {
+    context.globalCompositeOperation = "screen";
+    if (event.global) {
+      drawEventField(globe, tone.halo, event.presence * 0.03);
+    }
+    const connectionReveal = smootherstep(0.1, 0.5, event.phase);
+    for (const route of event.routes) {
+      strokeEventRoute(
+        globe,
+        route,
+        1,
+        tone.route,
+        event.presence * connectionReveal * 0.66,
+        Math.max(1.5, globe.radius * 0.004),
+      );
+      const braceReveal = smootherstep(0.38, 0.64, event.phase);
+      for (const amount of [0.34, 0.66]) {
+        const coordinate = greatCircleCoordinate(route, amount);
+        const before = projectEventSite(
+          globe,
+          greatCircleCoordinate(route, amount - 0.012),
+        );
+        const after = projectEventSite(
+          globe,
+          greatCircleCoordinate(route, amount + 0.012),
+        );
+        const point = projectEventSite(globe, coordinate);
+        if (!point || !before || !after) continue;
+        const angle = Math.atan2(
+          after.y - before.y,
+          after.x - before.x,
+        ) + Math.PI * 0.5;
+        const half = Math.max(4, globe.radius * 0.012);
+        context.strokeStyle = eventColor(
+          tone.core,
+          event.presence * braceReveal,
+        );
+        context.lineWidth = Math.max(1.5, globe.radius * 0.004);
+        context.beginPath();
+        context.moveTo(
+          point.x - Math.cos(angle) * half,
+          point.y - Math.sin(angle) * half,
+        );
+        context.lineTo(
+          point.x + Math.cos(angle) * half,
+          point.y + Math.sin(angle) * half,
+        );
+        context.stroke();
+      }
+    }
+
+    const fieldGrowth = smootherstep(0.04, 0.74, event.phase);
+    for (const site of event.sites) {
+      const point = projectEventSite(globe, site);
+      if (!point) continue;
+      const fieldRadius =
+        globe.radius *
+        (0.025 + fieldGrowth * 0.105) *
+        point.perspective;
+      const influence = context.createRadialGradient(
+        point.x,
+        point.y,
+        0,
+        point.x,
+        point.y,
+        fieldRadius,
+      );
+      influence.addColorStop(
+        0,
+        eventColor(tone.halo, event.presence * 0.38),
+      );
+      influence.addColorStop(
+        0.62,
+        eventColor(tone.halo, event.presence * 0.14),
+      );
+      influence.addColorStop(1, eventColor(tone.halo, 0));
+      context.fillStyle = influence;
+      context.beginPath();
+      context.arc(point.x, point.y, fieldRadius, 0, TAU);
+      context.fill();
+
+      const projectedRadius = Math.hypot(
+        point.x - globe.x,
+        point.y - globe.y,
+      );
+      const outwardX = projectedRadius > 0.001
+        ? (point.x - globe.x) / projectedRadius
+        : 0;
+      const outwardY = projectedRadius > 0.001
+        ? (point.y - globe.y) / projectedRadius
+        : -1;
+      const pylonLength =
+        Math.max(7, globe.radius * 0.045) *
+        point.perspective *
+        fieldGrowth;
+      const frameX = point.x + outwardX * pylonLength;
+      const frameY = point.y + outwardY * pylonLength;
+      context.beginPath();
+      context.moveTo(point.x, point.y);
+      context.lineTo(frameX, frameY);
+      context.save();
+      context.globalCompositeOperation = "source-over";
+      context.strokeStyle =
+        `oklch(0.018 0 0 / ${event.presence * 0.72})`;
+      context.lineWidth = Math.max(5, globe.radius * 0.014);
+      context.stroke();
+      context.restore();
+      context.strokeStyle = eventColor(
+        tone.halo,
+        event.presence * fieldGrowth * 0.9,
+      );
+      context.lineWidth = Math.max(2, globe.radius * 0.006);
+      context.stroke();
+      drawEventSphere(
+        frameX,
+        frameY,
+        Math.max(2.5, globe.radius * 0.009),
+        tone.core,
+        tone.halo,
+        event.presence * fieldGrowth,
+      );
+
+      const bracketSize =
+        Math.max(6, globe.radius * 0.021) *
+        point.perspective *
+        (1.7 - fieldGrowth * 0.7);
+      const bracketInner = bracketSize * 0.48;
+      context.strokeStyle = eventColor(
+        tone.core,
+        event.presence * smootherstep(0.1, 0.42, event.phase),
+      );
+      context.lineWidth = Math.max(1.5, globe.radius * 0.004);
+      for (const xSign of [-1, 1]) {
+        for (const ySign of [-1, 1]) {
+          const cornerX = frameX + bracketSize * xSign;
+          const cornerY = frameY + bracketSize * ySign;
+          context.beginPath();
+          context.moveTo(
+            frameX + bracketInner * xSign,
+            cornerY,
+          );
+          context.lineTo(cornerX, cornerY);
+          context.lineTo(
+            cornerX,
+            frameY + bracketInner * ySign,
+          );
+          context.stroke();
+        }
+      }
+    }
+  }
+
+  function drawGenericEvent(globe, event) {
+    if (event.presence <= 0.001) return;
+    const tone = eventToneStyles[event.tone] || eventToneStyles.neutral;
+
+    context.save();
+    context.beginPath();
+    context.arc(globe.x, globe.y, globe.radius - 0.5, 0, TAU);
+    context.clip();
+    context.lineCap = "round";
+    context.lineJoin = "round";
+
+    if (event.mode === "planetary") {
+      drawPlanetaryEvent(globe, event, tone);
+    } else if (event.mode === "emergence") {
+      drawEmergenceEvent(globe, event, tone);
+    } else if (event.mode === "network") {
+      drawNetworkEvent(globe, event, tone);
+    } else if (event.mode === "movement") {
+      drawMovementEvent(globe, event, tone);
+    } else if (event.mode === "crisis") {
+      drawCrisisEvent(globe, event, tone);
+    } else {
+      drawSystemEvent(globe, event, tone);
+    }
+
+    context.restore();
+  }
+
+  function drawHistoricalEvent(globe, event) {
+    if (!event) return;
+    if (event.kind === "impact") {
+      drawImpactEvent(globe, event);
+    } else if (event.kind === "war") {
+      drawWarEvent(globe, event);
+    } else if (event.kind === "generic") {
+      drawGenericEvent(globe, event);
+    }
+  }
+
   function drawCityLights(globe) {
     const humanLight = smoothstep(0.91, 0.995, state.progress);
     if (humanLight <= 0.001) return;
@@ -705,12 +2385,13 @@
     return {
       x: landscapeShort ? state.width * 0.34 : state.width * 0.5,
       y: landscapeShort ? state.height * 0.47 : usableHeight * 0.5,
-      radius: Math.max(92, radius),
+      radius: Math.max(92, radius) * state.zoom,
     };
   }
 
   function render(time) {
     const globe = getGlobeGeometry();
+    const historicalEvent = getHistoricalEventFrame(state.progress);
     if (renderer) {
       renderer.render({
         time,
@@ -720,6 +2401,7 @@
         motion: reduceMotion.matches ? 0 : 1,
         starOffset: state.starOffset,
         continentPhase: continentPhaseForProgress(state.progress),
+        historicalEvent,
         globe,
       });
       return;
@@ -728,9 +2410,13 @@
     drawOrbit(globe);
     drawGlobeBase(globe);
     drawLand(globe);
-    drawDirectionalFlows(globe);
+    drawDirectionalFlows(
+      globe,
+      historicalEvent?.presence || 0,
+    );
     drawVolumeShade(globe);
     drawCityLights(globe);
+    drawHistoricalEvent(globe, historicalEvent);
     drawAtmosphere(globe);
   }
 
@@ -739,7 +2425,16 @@
     state.lastTime = time;
 
     if (state.playing && !state.scrubbing) {
-      const playbackRate = (1 / 150) * state.speeds[state.speedIndex];
+      const targetPace = getPlaybackPace(state.targetProgress);
+      state.playbackPace = targetPace < state.playbackPace
+        ? targetPace
+        : state.playbackPace +
+          (targetPace - state.playbackPace) *
+          (1 - Math.exp(-delta * 5));
+      const playbackRate =
+        (1 / HISTORY_DURATION_SECONDS) *
+        state.speeds[state.speedIndex] *
+        state.playbackPace;
       const motionScale = reduceMotion.matches ? 0.2 : 1;
       state.targetProgress += delta * playbackRate * state.direction * motionScale;
       if (state.targetProgress >= 1) {
@@ -754,17 +2449,35 @@
     const smoothing = 1 - Math.exp(-delta * 9);
     state.progress += (state.targetProgress - state.progress) * smoothing;
     state.progress = clamp(state.progress, 0, 1);
+    const zoomSmoothing = reduceMotion.matches
+      ? 1
+      : 1 - Math.exp(-delta * 12);
+    state.zoom += (state.targetZoom - state.zoom) * zoomSmoothing;
+    primeUpcomingChoreography(state.targetProgress);
 
     if (!state.dragging && !reduceMotion.matches) {
-      state.longitude += delta * (0.052 + state.longitudeVelocity);
-      state.latitude = clamp(
-        state.latitude + state.latitudeVelocity * delta,
-        -1.35,
-        1.35,
-      );
-      const dragDecay = Math.pow(0.05, delta);
-      state.longitudeVelocity *= dragDecay;
-      state.latitudeVelocity *= dragDecay;
+      if (performance.now() < state.focusUntil) {
+        const focusSmoothing = 1 - Math.exp(-delta * 2.15);
+        const longitudeDifference = Math.atan2(
+          Math.sin(state.focusLongitude - state.longitude),
+          Math.cos(state.focusLongitude - state.longitude),
+        );
+        state.longitude += longitudeDifference * focusSmoothing;
+        state.latitude +=
+          (state.focusLatitude - state.latitude) * focusSmoothing;
+        state.longitudeVelocity = 0;
+        state.latitudeVelocity = 0;
+      } else {
+        state.longitude += delta * (0.052 + state.longitudeVelocity);
+        state.latitude = clamp(
+          state.latitude + state.latitudeVelocity * delta,
+          -1.35,
+          1.35,
+        );
+        const dragDecay = Math.pow(0.05, delta);
+        state.longitudeVelocity *= dragDecay;
+        state.latitudeVelocity *= dragDecay;
+      }
     }
 
     if (!reduceMotion.matches) {
@@ -785,7 +2498,8 @@
   });
 
   scrubber.addEventListener("input", () => {
-    state.targetProgress = Number(scrubber.value) / 1000;
+    state.targetProgress = Number(scrubber.value) / SCRUBBER_SCALE;
+    state.playbackPace = getPlaybackPace(state.targetProgress);
     scrubber.style.setProperty("--progress", `${state.targetProgress * 100}%`);
     if (!state.scrubbing) state.progress = state.targetProgress;
     updateReadout();
@@ -803,15 +2517,45 @@
   scrubber.addEventListener("change", finishScrubbing);
 
   canvas.addEventListener("pointerdown", (event) => {
+    activePointers.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+    });
+    canvas.setPointerCapture(event.pointerId);
+
+    if (activePointers.size === 2) {
+      state.pinching = true;
+      state.dragging = false;
+      pinchStartDistance = distanceBetweenPointers();
+      pinchStartZoom = state.targetZoom;
+      return;
+    }
+
+    if (activePointers.size !== 1) return;
     state.dragging = true;
+    state.focusUntil = 0;
+    state.manualRotationUntil = performance.now() + 15000;
     state.lastPointerX = event.clientX;
     state.lastPointerY = event.clientY;
     state.longitudeVelocity = 0;
     state.latitudeVelocity = 0;
-    canvas.setPointerCapture(event.pointerId);
   });
 
   canvas.addEventListener("pointermove", (event) => {
+    if (!activePointers.has(event.pointerId)) return;
+    activePointers.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+    });
+
+    if (state.pinching && activePointers.size >= 2) {
+      const distance = distanceBetweenPointers();
+      if (pinchStartDistance > 0) {
+        setZoom(pinchStartZoom * (distance / pinchStartDistance));
+      }
+      return;
+    }
+
     if (!state.dragging) return;
     const deltaX = event.clientX - state.lastPointerX;
     const deltaY = event.clientY - state.lastPointerY;
@@ -826,15 +2570,37 @@
   });
 
   const finishGlobeDrag = (event) => {
-    if (!state.dragging) return;
-    state.dragging = false;
+    activePointers.delete(event.pointerId);
     if (canvas.hasPointerCapture(event.pointerId)) {
       canvas.releasePointerCapture(event.pointerId);
     }
+    if (state.pinching && activePointers.size < 2) {
+      state.pinching = false;
+      state.dragging = false;
+      pinchStartDistance = 0;
+      return;
+    }
+    if (activePointers.size === 0) state.dragging = false;
   };
 
   canvas.addEventListener("pointerup", finishGlobeDrag);
   canvas.addEventListener("pointercancel", finishGlobeDrag);
+  canvas.addEventListener(
+    "wheel",
+    (event) => {
+      event.preventDefault();
+      const deltaScale =
+        event.deltaMode === 1
+          ? 16
+          : event.deltaMode === 2
+            ? state.height
+            : 1;
+      setZoom(
+        state.targetZoom * Math.exp(-event.deltaY * deltaScale * 0.0012),
+      );
+    },
+    { passive: false },
+  );
 
   window.addEventListener("keydown", (event) => {
     const tag = document.activeElement?.tagName;
@@ -842,9 +2608,26 @@
 
     if (
       document.activeElement === canvas &&
+      ["+", "=", "-", "_", "0"].includes(event.key)
+    ) {
+      event.preventDefault();
+      if (event.key === "+" || event.key === "=") {
+        setZoom(state.targetZoom * KEYBOARD_ZOOM_STEP, true);
+      } else if (event.key === "-" || event.key === "_") {
+        setZoom(state.targetZoom / KEYBOARD_ZOOM_STEP, true);
+      } else {
+        setZoom(1, true);
+      }
+      return;
+    }
+
+    if (
+      document.activeElement === canvas &&
       ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown"].includes(event.code)
     ) {
       event.preventDefault();
+      state.focusUntil = 0;
+      state.manualRotationUntil = performance.now() + 15000;
       const step = 0.1;
       if (event.code === "ArrowRight") state.longitude -= step;
       if (event.code === "ArrowLeft") state.longitude += step;
