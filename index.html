@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="oklch(0.075 0 0)" />
+    <meta
+      name="description"
+      content="Explore the history of Earth and humanity on a continuously changing globe."
+    />
+    <title>World View Model</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#time-controls">Skip to time controls</a>
+
+    <main class="world-stage" aria-labelledby="page-title">
+      <h1 id="page-title" class="sr-only">World View Model</h1>
+      <canvas
+        id="world-canvas"
+        tabindex="0"
+        aria-label="Animated globe showing Earth changing through geological and human history"
+        aria-describedby="globe-instructions"
+      ></canvas>
+      <p id="globe-instructions" class="sr-only">
+        Drag in any direction to rotate the globe. When the globe is focused, use the arrow keys to rotate it.
+      </p>
+
+      <section
+        class="timeline"
+        id="time-controls"
+        aria-label="History playback controls"
+        tabindex="-1"
+      >
+        <div class="transport">
+          <button
+            class="play-button"
+            id="play-button"
+            type="button"
+            aria-label="Pause history"
+            aria-pressed="true"
+          >
+            <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 5.75h3.5v12.5H7zM13.5 5.75H17v12.5h-3.5z" />
+            </svg>
+            <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m8 5.5 10 6.5L8 18.5z" />
+            </svg>
+          </button>
+
+          <div class="timeline-core">
+            <div class="time-readout" aria-hidden="true">
+              <span class="time-value" id="time-value">4.54 billion years ago</span>
+              <span class="era-value" id="era-value">Earth forms</span>
+            </div>
+
+            <div class="scrubber-wrap">
+              <input
+                id="time-scrubber"
+                class="scrubber"
+                type="range"
+                min="0"
+                max="1000"
+                value="0"
+                step="1"
+                aria-label="Move through Earth history"
+                aria-valuetext="4.54 billion years ago, Earth forms"
+              />
+              <div class="milestones" aria-hidden="true">
+                <i style="--position: 0%"></i>
+                <i style="--position: 26%"></i>
+                <i style="--position: 50%"></i>
+                <i style="--position: 68%"></i>
+                <i style="--position: 80%"></i>
+                <i style="--position: 100%"></i>
+              </div>
+            </div>
+          </div>
+
+          <button class="speed-button" id="speed-button" type="button" aria-label="Playback speed: 1×">
+            1×
+          </button>
+        </div>
+      </section>
+
+      <p id="history-status" class="sr-only" role="status" aria-live="polite"></p>
+    </main>
+
+    <noscript>This experience needs JavaScript to animate the globe and timeline.</noscript>
+    <script src="continent-model.js"></script>
+    <script src="globe-renderer.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
