@@ -4,8 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --env-file-if-exists=.env server.mjs",
-    "start": "node --env-file-if-exists=.env server.mjs",
+    "build": "node build-static.mjs",
+    "dev": "node --env-file-if-exists=.env start.mjs",
+    "start": "node --env-file-if-exists=.env start.mjs",
     "test": "node tests/choreography-smoke.mjs && node tests/smoke.mjs && node tests/webgl-smoke.mjs"
   }
 }

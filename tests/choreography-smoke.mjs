@@ -18,6 +18,43 @@ const serverSource = fs.readFileSync(
   new URL("../server.mjs", import.meta.url),
   "utf8",
 );
+const vercelConfig = JSON.parse(
+  fs.readFileSync(
+    new URL("../vercel.json", import.meta.url),
+    "utf8",
+  ),
+);
+if (
+  vercelConfig.framework !== null ||
+  vercelConfig.outputDirectory !== "dist" ||
+  vercelConfig.buildCommand !== "npm run build" ||
+  vercelConfig.functions?.["api/**/*.js"]?.maxDuration !== 30
+) {
+  throw new Error("The Vercel static/function split is not configured.");
+}
+for (const relativeApiPath of [
+  "../api/choreography.js",
+  "../api/choreography/status.js",
+]) {
+  const apiSource = fs.readFileSync(
+    new URL(relativeApiPath, import.meta.url),
+    "utf8",
+  );
+  if (!/import \{ handleRequest \}/.test(apiSource)) {
+    throw new Error(`${relativeApiPath} does not use the shared server handler.`);
+  }
+}
+const startSource = fs.readFileSync(
+  new URL("../start.mjs", import.meta.url),
+  "utf8",
+);
+if (
+  !/export async function handleRequest/.test(serverSource) ||
+  /server\.listen\(/.test(serverSource) ||
+  !/server\.listen\(/.test(startSource)
+) {
+  throw new Error("The local Node listener is not isolated from Vercel Functions.");
+}
 if (
   /X-Frame-Options["']?\s*:\s*["']DENY/.test(serverSource) ||
   /frame-ancestors\s+'none'/.test(serverSource)
@@ -146,6 +183,7 @@ delete process.env.GOOGLE_API_KEY;
 const {
   getChoreographyPayload,
   getChoreographyStatus,
+  handleRequest,
   isPublicFile,
   validateEventRequest,
 } = await import(
@@ -374,6 +412,75 @@ if (
 ) {
   throw new Error("The server fallback choreography is unavailable.");
 }
+
+class MockResponse {
+  constructor() {
+    this.statusCode = 0;
+    this.headers = {};
+    this.body = "";
+  }
+
+  writeHead(statusCode, headers) {
+    this.statusCode = statusCode;
+    this.headers = headers;
+  }
+
+  end(body = "") {
+    this.body = String(body);
+  }
+}
+
+const productionHost = "nuris-2026.vercel.app";
+const productionOrigin = `https://${productionHost}`;
+const previousVercel = process.env.VERCEL;
+process.env.VERCEL = "1";
+const statusResponse = new MockResponse();
+await handleRequest(
+  {
+    method: "GET",
+    url: "/api/choreography/status",
+    headers: {
+      host: productionHost,
+      "x-forwarded-host": productionHost,
+      "x-forwarded-proto": "https",
+    },
+    socket: { remoteAddress: "127.0.0.1" },
+  },
+  statusResponse,
+);
+if (
+  statusResponse.statusCode !== 200 ||
+  JSON.parse(statusResponse.body).geminiEnabled !== false
+) {
+  throw new Error("The Vercel status Function is not callable.");
+}
+
+const choreographyResponse = new MockResponse();
+await handleRequest(
+  {
+    method: "POST",
+    url: "/api/choreography",
+    headers: {
+      host: productionHost,
+      origin: productionOrigin,
+      "content-type": "application/json",
+      "x-forwarded-for": "203.0.113.10",
+      "x-forwarded-host": productionHost,
+      "x-forwarded-proto": "https",
+    },
+    socket: { remoteAddress: "127.0.0.1" },
+    body: { eventId: "T1-001" },
+  },
+  choreographyResponse,
+);
+if (
+  choreographyResponse.statusCode !== 200 ||
+  JSON.parse(choreographyResponse.body).eventId !== "T1-001"
+) {
+  throw new Error("The Vercel choreography Function rejected a parsed body.");
+}
+if (previousVercel === undefined) delete process.env.VERCEL;
+else process.env.VERCEL = previousVercel;
 if (
   validateEventRequest({
     eventId: "T1-001",

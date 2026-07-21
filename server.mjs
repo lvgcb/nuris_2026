@@ -21,6 +21,7 @@ import {
   sanitizeChoreography,
   validateChoreographyCandidate,
 } from "./choreography-schema.js";
+import { PUBLIC_FILE_PATHS } from "./public-files.js";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const HOST = process.env.HOST || "127.0.0.1";
@@ -57,45 +58,7 @@ const geminiQueue = [];
 let activeGeminiCalls = 0;
 let cacheWriteQueue = Promise.resolve();
 const ROOT_REAL = await realpath(ROOT);
-const PUBLIC_FILES = new Set([
-  "index.html",
-  "styles.css",
-  "continent-model.js",
-  "bootstrap.js",
-  "model-library.js",
-  "app.js",
-  "historical-events.js",
-  "HISTORICAL_EVENTS.md",
-  "gemini-choreography.js",
-  "choreography-schema.js",
-  "globe-renderer.js",
-  "vendor/three.module.min.js",
-  "vendor/three.core.min.js",
-  "vendor/addons/loaders/GLTFLoader.js",
-  "vendor/addons/utils/BufferGeometryUtils.js",
-  "vendor/addons/utils/SkeletonUtils.js",
-  "assets/earth-day.jpg",
-  "assets/earth-night.jpg",
-  "assets/models/planet.glb",
-  "assets/models/terrain.glb",
-  "assets/models/wave.glb",
-  "assets/models/iceberg.glb",
-  "assets/models/cloud.glb",
-  "assets/models/cell.glb",
-  "assets/models/tree.glb",
-  "assets/models/human.glb",
-  "assets/models/tool.glb",
-  "assets/models/cargo.glb",
-  "assets/models/book.glb",
-  "assets/models/settlement.glb",
-  "assets/models/agriculture.glb",
-  "assets/models/ship.glb",
-  "assets/models/industry.glb",
-  "assets/models/institution.glb",
-  "assets/models/orbital.glb",
-  "assets/models/health.glb",
-  "assets/models/ruins.glb",
-]);
+const PUBLIC_FILES = new Set(PUBLIC_FILE_PATHS);
 
 const MIME_TYPES = Object.freeze({
   ".css": "text/css; charset=utf-8",
@@ -113,7 +76,7 @@ const MIME_TYPES = Object.freeze({
 
 const SECURITY_HEADERS = Object.freeze({
   "Content-Security-Policy":
-    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'",
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
 });
@@ -162,10 +125,20 @@ function sendJson(response, status, payload, extraHeaders = {}) {
 }
 
 function expectedRequestOrigin(request) {
-  const host = request.headers.host;
+  const forwardedHost = request.headers["x-forwarded-host"];
+  const host = Array.isArray(forwardedHost)
+    ? forwardedHost[0]
+    : forwardedHost || request.headers.host;
   if (!host) return null;
   if (PUBLIC_URL) {
     return host === PUBLIC_URL.host ? PUBLIC_ORIGIN : null;
+  }
+  if (process.env.VERCEL) {
+    const forwardedProtocol = request.headers["x-forwarded-proto"];
+    const protocol = Array.isArray(forwardedProtocol)
+      ? forwardedProtocol[0]
+      : forwardedProtocol || "https";
+    return protocol === "https" ? `https://${host}` : null;
   }
   try {
     const parsed = new URL(`http://${host}`);
@@ -190,7 +163,12 @@ function trustedRequest(request) {
 }
 
 function withinRateLimit(request) {
-  const address = request.socket.remoteAddress || "local";
+  const forwardedFor = request.headers["x-forwarded-for"];
+  const address = (
+    Array.isArray(forwardedFor)
+      ? forwardedFor[0]
+      : forwardedFor?.split(",", 1)[0]
+  )?.trim() || request.socket?.remoteAddress || "local";
   const now = Date.now();
   const previous = rateWindows.get(address);
   if (!previous || now - previous.startedAt >= 60_000) {
@@ -202,6 +180,26 @@ function withinRateLimit(request) {
 }
 
 async function readJsonBody(request) {
+  if (request.body !== undefined) {
+    const serialized = typeof request.body === "string"
+      ? request.body
+      : JSON.stringify(request.body);
+    if (Buffer.byteLength(serialized, "utf8") > MAX_BODY_BYTES) {
+      const error = new Error("Request body is too large.");
+      error.statusCode = 413;
+      throw error;
+    }
+    try {
+      return typeof request.body === "string"
+        ? JSON.parse(request.body || "{}")
+        : request.body;
+    } catch {
+      const error = new Error("Request body must be valid JSON.");
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+
   const chunks = [];
   let bytes = 0;
   for await (const chunk of request) {
@@ -521,7 +519,7 @@ async function serveStatic(request, response, url) {
   }
 }
 
-export const server = createServer(async (request, response) => {
+export async function handleRequest(request, response) {
   try {
     const url = new URL(
       request.url || "/",
@@ -561,18 +559,6 @@ export const server = createServer(async (request, response) => {
   } catch {
     sendJson(response, 500, { error: "Request failed." });
   }
-});
-
-if (process.env.NODE_ENV !== "test") {
-  server.listen(PORT, HOST, () => {
-    const address = server.address();
-    const port =
-      address && typeof address === "object" ? address.port : PORT;
-    console.log(`World View Model: http://${HOST}:${port}`);
-    console.log(
-      API_KEY
-        ? `Gemini choreography: ${MODEL}`
-        : "Gemini choreography: deterministic fallback (set GEMINI_API_KEY to enable)",
-    );
-  });
 }
+
+export const server = createServer(handleRequest);
