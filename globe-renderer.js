@@ -24,7 +24,7 @@
     1,
   ]);
   const CHOREOGRAPHY_ACTOR_LIMIT = 18;
-  const CHOREOGRAPHY_MODEL_SCALE = 1.25;
+  const CHOREOGRAPHY_MODEL_SCALE = 1.2;
   const CHOREOGRAPHY_GOLDEN_ANGLE =
     Math.PI * (3 - Math.sqrt(5));
   const CHOREOGRAPHY_HUMAN_SCENES = new Set([
@@ -3354,12 +3354,18 @@
           detailedModel?.material === material
             ? detailedModel.geometry.userData.map || null
             : null;
-        if (material.map !== nextMap) {
+        const nextTransparent = detailedModel?.material !== material;
+        if (
+          material.map !== nextMap ||
+          material.transparent !== nextTransparent
+        ) {
           material.map = nextMap;
+          material.transparent = nextTransparent;
           material.needsUpdate = true;
         }
       }
       if (detailedModel) {
+        detailedModel.material.color.setHex(0xffffff);
         actor.hasDetailedModel = true;
         detailedModel.visible = true;
         if (scene === "cell_colony") {

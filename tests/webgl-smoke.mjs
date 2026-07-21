@@ -622,7 +622,9 @@ if (
   firstSettlementModel.material.shininess > 6 ||
   !firstSettlementModel.material.depthWrite ||
   !firstSettlementModel.material.vertexColors ||
+  firstSettlementModel.material.transparent ||
   firstSettlementModel.material.map !== authoredSettlementMap ||
+  firstSettlementModel.material.color.getHex() !== 0xffffff ||
   firstSettlementModel.material.opacity < 0.95 ||
   renderer.choreographyActors[0].normal.distanceTo(
     new THREE.Vector3(0, 0, 1),
@@ -841,6 +843,7 @@ if (
   ).length !== 10 ||
   renderer.choreographyActors[0].form !== "agriculture" ||
   !renderer.choreographyActors[0].parts.plate.visible ||
+  !renderer.choreographyActors[0].solidMaterial.transparent ||
   renderer.choreographyActors[0].group.scale.x <= 0.5
 ) {
   throw new Error(
