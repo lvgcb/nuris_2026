@@ -81,6 +81,14 @@ const catalog = sandbox.window.WORLD_TIER1_EVENTS;
 if (!Array.isArray(catalog) || catalog.length !== 70) {
   throw new Error("The choreography test could not load all Tier 1 events.");
 }
+const markdownSource = fs.readFileSync(
+  new URL("../HISTORICAL_EVENTS.md", import.meta.url),
+  "utf8",
+);
+const fullCatalog = sandbox.window.parseHistoricalEvents(markdownSource);
+if (fullCatalog.length !== 265) {
+  throw new Error("The choreography test could not load the full event catalog.");
+}
 
 for (const event of catalog) {
   const choreography = fallbackChoreographyForEvent(event);
@@ -107,6 +115,36 @@ if (
   !CURATED_SENSITIVITY_BY_EVENT["T1-046"]
 ) {
   throw new Error("Curated sensitivity cannot be replaced by model output.");
+}
+
+const armenianGenocide = fullCatalog.find(
+  (event) => event.id === "T3-055",
+);
+const regionalSensitivePlan = fallbackChoreographyForEvent(
+  armenianGenocide,
+);
+if (
+  regionalSensitivePlan.scene !== "settlement_damage" ||
+  !regionalSensitivePlan.sensitivity.includes("forced_displacement") ||
+  !regionalSensitivePlan.sensitivity.includes("mass_violence")
+) {
+  throw new Error("Generated regional events lost their sober choreography.");
+}
+if (
+  fallbackChoreographyForEvent(
+    fullCatalog.find((event) => event.id === "T3-079"),
+  ).scene !== "orbital_system"
+) {
+  throw new Error("Apollo 11 lost its event-specific model choreography.");
+}
+const clientChoreographySource = fs.readFileSync(
+  new URL("../gemini-choreography.js", import.meta.url),
+  "utf8",
+);
+if (!clientChoreographySource.includes(
+  'if (!/^T1-\\d{3}$/.test(event.id)) return fallback;',
+)) {
+  throw new Error("Tier 2 and Tier 3 fallbacks still call the Tier 1 API.");
 }
 
 const movementEvent = catalog.find(

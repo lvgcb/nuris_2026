@@ -1,7 +1,7 @@
 import {
   fallbackChoreographyForEvent,
   sanitizeChoreography,
-} from "./choreography-schema.js?v=20260721-18";
+} from "./choreography-schema.js?v=20260721-19";
 
 const choreographyCache = new Map();
 const requestStates = new Map();
@@ -32,6 +32,7 @@ export async function primeEventChoreography(event) {
     return getEventChoreography(event);
   }
   const fallback = getEventChoreography(event);
+  if (!/^T1-\d{3}$/.test(event.id)) return fallback;
   const now = Date.now();
   const state = requestStates.get(event.id) || {
     attempts: 0,

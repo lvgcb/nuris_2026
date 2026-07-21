@@ -1167,6 +1167,8 @@
       this.disposables = [];
       this.loadedTextures = [];
       this.missileAxis = new THREE.Vector3(0, 1, 0);
+      this.eventRaycaster = new THREE.Raycaster();
+      this.eventPointer = new THREE.Vector2();
 
       this.onContextLost = (event) => {
         event.preventDefault();
@@ -4879,6 +4881,69 @@
         this.earthUniforms.uContinentAtlas.value = atlasTexture;
         this.loadedTextures.push(atlasTexture);
       }
+    }
+
+    pickHistoricalEvent(clientX, clientY) {
+      if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) {
+        return null;
+      }
+      const rect = this.canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const localX = clientX - (rect.left || 0);
+      const localY = clientY - (rect.top || 0);
+      if (
+        localX < 0 ||
+        localX > rect.width ||
+        localY < 0 ||
+        localY > rect.height
+      ) {
+        return null;
+      }
+
+      this.eventPointer.set(
+        (localX / rect.width) * 2 - 1,
+        -(localY / rect.height) * 2 + 1,
+      );
+      this.scene.updateMatrixWorld(true);
+      this.camera.updateMatrixWorld(true);
+      this.eventRaycaster.setFromCamera(this.eventPointer, this.camera);
+
+      const eventByMesh = new Map();
+      const addEventMeshes = (eventId, group) => {
+        if (!eventId || !group?.visible) return;
+        group.traverseVisible((object) => {
+          if (
+            object.isMesh &&
+            object.name !== "global-planetary-shell"
+          ) {
+            eventByMesh.set(object, eventId);
+          }
+        });
+      };
+
+      for (
+        let index = 0;
+        index < this.historicalBackgroundActiveCount;
+        index += 1
+      ) {
+        const cue = this.historicalBackgroundCues[index];
+        addEventMeshes(cue.eventId, cue.activeForm?.group);
+      }
+      addEventMeshes(this.genericEventId, this.choreographyActorGroup);
+
+      const earthHit = this.eventRaycaster.intersectObject(
+        this.earth,
+        false,
+      )[0];
+      const hits = this.eventRaycaster.intersectObjects(
+        [...eventByMesh.keys()],
+        false,
+      );
+      for (const hit of hits) {
+        if (earthHit && hit.distance > earthHit.distance) continue;
+        return eventByMesh.get(hit.object) || null;
+      }
+      return null;
     }
 
     resize(width, height, pixelRatio) {

@@ -8,8 +8,9 @@
       : null;
   const context = renderer ? null : canvas.getContext("2d", { alpha: false });
   const playButton = document.querySelector("#play-button");
-  const speedButton = document.querySelector("#speed-button");
   const scrubber = document.querySelector("#time-scrubber");
+  const speedScrubber = document.querySelector("#speed-scrubber");
+  const speedValue = document.querySelector("#speed-value");
   const timeValue = document.querySelector("#time-value");
   const eraValue = document.querySelector("#era-value");
   const activeEvent = document.querySelector("#active-event");
@@ -41,6 +42,7 @@
   const POINT_EVENT_VISIBILITY_SECONDS = 1.4;
   const EVENT_FADE_SECONDS = 0.45;
   const SCRUBBER_SCALE = Number(scrubber.max) || 10_000;
+  const SPEED_SCRUBBER_SCALE = Number(speedScrubber.max) || 1_000;
   const integerFormatter = new Intl.NumberFormat("en-US");
   const eventModeDescriptions = Object.freeze({
     planetary: "Shown as globe-wide 3D shells changing.",
@@ -117,6 +119,18 @@
     { p: 0.95, years: 226, era: "Industrial age" },
     { p: 1, years: 0, era: "Our world" },
   ];
+  const MIN_PRESENT_YEARS_PER_SECOND = 0.5;
+  const MAX_PLAYBACK_MULTIPLIER = 100;
+  const presentSegmentStart = milestones.at(-2);
+  const presentSegmentEnd = milestones.at(-1);
+  const PRESENT_YEARS_PER_SECOND_AT_1X =
+    (presentSegmentStart.years - presentSegmentEnd.years) /
+    (
+      (presentSegmentEnd.p - presentSegmentStart.p) *
+      HISTORY_DURATION_SECONDS
+    );
+  const MIN_PLAYBACK_MULTIPLIER =
+    MIN_PRESENT_YEARS_PER_SECOND / PRESENT_YEARS_PER_SECOND_AT_1X;
 
   let historicalEvents = Object.freeze([]);
   let activeChoreographyEventId = null;
@@ -262,8 +276,7 @@
     targetProgress: 0,
     playing: !reduceMotion.matches,
     direction: 1,
-    speedIndex: 1,
-    speeds: [0.5, 1, 2, 5, 10],
+    speed: 1,
     longitude: -0.35,
     latitude: -0.16,
     starOffset: 0,
@@ -461,6 +474,9 @@
       }))
       .filter(({ timing }) => timing.presence > 0.001)
       .sort((first, second) => {
+        const selectedOrder =
+          Number(second.event.id === state.selectedEventId) -
+          Number(first.event.id === state.selectedEventId);
         const firstDistance = Math.abs(
           progress - first.event.progress,
         );
@@ -468,6 +484,7 @@
           progress - second.event.progress,
         );
         return (
+          selectedOrder ||
           firstDistance - secondDistance ||
           (
             first.event.activeEnd - first.event.activeStart
@@ -481,8 +498,10 @@
   }
 
   historicalEvents = prepareHistoricalEvents(
-    window.WORLD_TIER1_EVENTS || [],
+    window.WORLD_HISTORY_EVENTS || window.WORLD_TIER1_EVENTS || [],
   );
+  eventSearchInput.placeholder =
+    `Search ${historicalEvents.length} historical events`;
 
   let searchMatches = [];
   let highlightedSearchIndex = -1;
@@ -645,6 +664,7 @@
 
   function closeEventPanel({ restoreFocus = false } = {}) {
     state.selectedEventId = null;
+    activeEvent.hidden = true;
     eventPanelAnimation?.cancel();
     eventPanelAnimation =
       !reduceMotion.matches && typeof eventPanel.animate === "function"
@@ -925,8 +945,8 @@
     const timeText = formatTime(years);
     timeValue.textContent = timeText;
     eraValue.textContent = era;
-    activeEvent.hidden = !event;
-    if (event) {
+    activeEvent.hidden = !event || event.id !== state.selectedEventId;
+    if (!activeEvent.hidden) {
       activeEventTitle.textContent = event.title;
       activeEventMeta.textContent = [
         event.timeLabel,
@@ -996,7 +1016,7 @@
     const playbackDistance =
       elapsedSeconds *
       (1 / HISTORY_DURATION_SECONDS) *
-      state.speeds[state.speedIndex];
+      state.speed;
     let nextProgress =
       state.targetProgress + playbackDistance * state.direction;
 
@@ -1025,13 +1045,52 @@
     playButton.setAttribute("aria-label", state.playing ? "Pause history" : "Play history");
   }
 
-  function setSpeed(index) {
-    state.speedIndex = (index + state.speeds.length) % state.speeds.length;
-    const speed = state.speeds[state.speedIndex];
-    const label = `${speed}×`;
-    speedButton.textContent = label;
-    speedButton.setAttribute("aria-label", `Playback speed: ${label}`);
-    status.textContent = `Playback speed ${label}.`;
+  function speedForSliderValue(value) {
+    const position = clamp(Number(value) / SPEED_SCRUBBER_SCALE, 0, 1);
+    return MIN_PLAYBACK_MULTIPLIER *
+      Math.pow(MAX_PLAYBACK_MULTIPLIER / MIN_PLAYBACK_MULTIPLIER, position);
+  }
+
+  function sliderValueForSpeed(speed) {
+    const boundedSpeed = clamp(
+      speed,
+      MIN_PLAYBACK_MULTIPLIER,
+      MAX_PLAYBACK_MULTIPLIER,
+    );
+    return SPEED_SCRUBBER_SCALE *
+      Math.log(boundedSpeed / MIN_PLAYBACK_MULTIPLIER) /
+      Math.log(MAX_PLAYBACK_MULTIPLIER / MIN_PLAYBACK_MULTIPLIER);
+  }
+
+  function formatPlaybackSpeed(speed) {
+    if (Math.abs(speed - MIN_PLAYBACK_MULTIPLIER) < 0.000001) {
+      return "½ yr/s";
+    }
+    if (speed < 1) return `${speed.toFixed(2).replace(/0+$/, "")}×`;
+    if (speed < 10) return `${speed.toFixed(1).replace(/\.0$/, "")}×`;
+    return `${Math.round(speed)}×`;
+  }
+
+  function syncSpeedControl({ announce = false } = {}) {
+    const sliderValue = sliderValueForSpeed(state.speed);
+    const progress = sliderValue / SPEED_SCRUBBER_SCALE;
+    const label = formatPlaybackSpeed(state.speed);
+    const atMinimum =
+      Math.abs(state.speed - MIN_PLAYBACK_MULTIPLIER) < 0.000001;
+    const accessibleValue = atMinimum
+      ? "1 historical year every 2 seconds near the present"
+      : `${label} normal timeline speed`;
+
+    speedScrubber.value = String(sliderValue);
+    speedScrubber.style.setProperty("--speed-progress", `${progress * 100}%`);
+    speedScrubber.setAttribute("aria-valuetext", accessibleValue);
+    speedValue.textContent = label;
+    if (announce) status.textContent = `Playback speed: ${accessibleValue}.`;
+  }
+
+  function setSpeedFromControl({ announce = false } = {}) {
+    state.speed = speedForSliderValue(speedScrubber.value);
+    syncSpeedControl({ announce });
   }
 
   function worldPoint(longitude, latitude, longitudeOffset = 0, latitudeOffset = 0) {
@@ -2593,7 +2652,7 @@
   function getGlobeGeometry() {
     const landscapeShort = state.height <= 500 && state.width > state.height;
     const narrow = state.width < 640;
-    const controlClearance = landscapeShort ? 22 : narrow ? 150 : 172;
+    const controlClearance = landscapeShort ? 22 : narrow ? 182 : 204;
     const usableHeight = Math.max(220, state.height - controlClearance);
     const radius = Math.min(
       narrow ? state.width * 0.405 : state.width * 0.31,
@@ -2723,7 +2782,13 @@
   });
 
   playButton.addEventListener("click", togglePlayback);
-  speedButton.addEventListener("click", () => setSpeed(state.speedIndex + 1));
+
+  speedScrubber.addEventListener("input", () => {
+    setSpeedFromControl();
+  });
+  speedScrubber.addEventListener("change", () => {
+    setSpeedFromControl({ announce: true });
+  });
 
   scrubber.addEventListener("pointerdown", () => {
     state.scrubbing = true;
@@ -2751,10 +2816,16 @@
     activePointers.set(event.pointerId, {
       x: event.clientX,
       y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      clickCancelled: false,
     });
     canvas.setPointerCapture(event.pointerId);
 
     if (activePointers.size === 2) {
+      for (const pointer of activePointers.values()) {
+        pointer.clickCancelled = true;
+      }
       state.pinching = true;
       state.dragging = false;
       pinchStartDistance = distanceBetweenPointers();
@@ -2769,11 +2840,10 @@
   });
 
   canvas.addEventListener("pointermove", (event) => {
-    if (!activePointers.has(event.pointerId)) return;
-    activePointers.set(event.pointerId, {
-      x: event.clientX,
-      y: event.clientY,
-    });
+    const pointer = activePointers.get(event.pointerId);
+    if (!pointer) return;
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
 
     if (state.pinching && activePointers.size >= 2) {
       const distance = distanceBetweenPointers();
@@ -2794,7 +2864,23 @@
     state.latitude = clamp(state.latitude + latitudeRotation, -1.35, 1.35);
   });
 
-  const finishGlobeDrag = (event) => {
+  const finishGlobeDrag = (event, pickEvent = false) => {
+    const pointer = activePointers.get(event.pointerId);
+    const clientX = Number.isFinite(event.clientX)
+      ? event.clientX
+      : pointer?.x;
+    const clientY = Number.isFinite(event.clientY)
+      ? event.clientY
+      : pointer?.y;
+    const shouldPick = Boolean(
+      pickEvent &&
+      pointer &&
+      !pointer.clickCancelled &&
+      Math.hypot(
+        clientX - pointer.startX,
+        clientY - pointer.startY,
+      ) <= 6,
+    );
     activePointers.delete(event.pointerId);
     if (canvas.hasPointerCapture(event.pointerId)) {
       canvas.releasePointerCapture(event.pointerId);
@@ -2806,9 +2892,16 @@
       return;
     }
     if (activePointers.size === 0) state.dragging = false;
+    if (!shouldPick) return;
+    const eventId = renderer?.pickHistoricalEvent?.(clientX, clientY);
+    selectHistoricalEvent(
+      historicalEvents.find((event) => event.id === eventId),
+    );
   };
 
-  canvas.addEventListener("pointerup", finishGlobeDrag);
+  canvas.addEventListener("pointerup", (event) => {
+    finishGlobeDrag(event, true);
+  });
   canvas.addEventListener("pointercancel", finishGlobeDrag);
   canvas.addEventListener(
     "wheel",
@@ -2897,7 +2990,7 @@
   window.addEventListener("resize", resizeCanvas);
   resizeCanvas();
   syncPlaybackButton();
-  setSpeed(state.speedIndex);
+  syncSpeedControl();
   updateReadout();
   requestAnimationFrame(tick);
 })();

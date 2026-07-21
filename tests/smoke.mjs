@@ -100,8 +100,9 @@ const elements = new Map(
   [
     "#world-canvas",
     "#play-button",
-    "#speed-button",
     "#time-scrubber",
+    "#speed-scrubber",
+    "#speed-value",
     "#time-value",
     "#era-value",
     "#active-event",
@@ -126,6 +127,9 @@ const elements = new Map(
 elements.get("#world-canvas").tagName = "CANVAS";
 elements.get("#time-scrubber").tagName = "INPUT";
 elements.get("#time-scrubber").max = "10000";
+elements.get("#speed-scrubber").tagName = "INPUT";
+elements.get("#speed-scrubber").max = "1000";
+elements.get("#speed-value").tagName = "OUTPUT";
 elements.get("#event-search-input").tagName = "INPUT";
 elements.get("#event-search-input").value = "";
 elements.get("#event-panel").tagName = "ASIDE";
@@ -252,7 +256,8 @@ if (
   !/import\(\s*"\.\/model-library\.js\?v=[^"]+"\s*\)/.test(bootstrapSource) ||
   !/await import\("\.\/historical-events\.js\?v=[^"]+"\)/.test(bootstrapSource) ||
   !/await import\("\.\/gemini-choreography\.js\?v=[^"]+"\)/.test(bootstrapSource) ||
-  !/await import\("\.\/globe-renderer\.js\?v=[^"]+"\)/.test(bootstrapSource)
+  !/await import\("\.\/globe-renderer\.js\?v=[^"]+"\)/.test(bootstrapSource) ||
+  !/parseHistoricalEvents\(markdown\)/.test(bootstrapSource)
 ) {
   throw new Error("The application is not bootstrapping the vendored Three.js renderer.");
 }
@@ -264,6 +269,8 @@ if (
   !/getEventChoreography/.test(appSource) ||
   !/primeEventChoreography/.test(appSource) ||
   !/world:choreography-ready/.test(appSource) ||
+  !/WORLD_HISTORY_EVENTS/.test(appSource) ||
+  !/pickHistoricalEvent/.test(appSource) ||
   !/choreography,/.test(appSource)
 ) {
   throw new Error("The app does not pass validated choreography into the globe frame.");
@@ -353,16 +360,58 @@ if (
 ) {
   throw new Error("The runtime catalog does not match HISTORICAL_EVENTS.md.");
 }
+const allMarkdownIds = [
+  ...markdownSource.matchAll(/^\|\s*(T[123]-\d{3})\s*\|/gm),
+].map((match) => match[1]);
+const fullCatalog = sandbox.window.parseHistoricalEvents(markdownSource);
+const fullCatalogIds = fullCatalog.map((event) => event.id);
+const tierCounts = fullCatalog.reduce((counts, event) => {
+  const tier = event.id.slice(0, 2);
+  counts[tier] = (counts[tier] || 0) + 1;
+  return counts;
+}, {});
+if (
+  fullCatalog.length !== 265 ||
+  new Set(fullCatalogIds).size !== 265 ||
+  allMarkdownIds.length !== 265 ||
+  allMarkdownIds.some((id) => !fullCatalogIds.includes(id)) ||
+  tierCounts.T1 !== 70 ||
+  tierCounts.T2 !== 95 ||
+  tierCounts.T3 !== 100 ||
+  fullCatalog.find((event) => event.id === "T1-016") !==
+    catalog.find((event) => event.id === "T1-016")
+) {
+  throw new Error("The full runtime catalog does not contain all Markdown events.");
+}
 const eventSummaries = sandbox.window.parseHistoricalEventSummaries(
   markdownSource,
 );
 if (
-  Object.keys(eventSummaries).length !== 70 ||
-  !eventSummaries["T1-016"]?.includes("global environmental disruption")
+  Object.keys(eventSummaries).length !== 265 ||
+  !eventSummaries["T1-016"]?.includes("global environmental disruption") ||
+  !eventSummaries["T3-100"]?.includes("widespread destruction")
 ) {
   throw new Error("The searchable event panels lost their historical summaries.");
 }
 sandbox.window.WORLD_EVENT_SUMMARIES = eventSummaries;
+sandbox.window.WORLD_HISTORY_EVENTS = fullCatalog;
+for (const event of fullCatalog) {
+  if (
+    !Number.isFinite(event.spotlightYearsAgo) ||
+    !Number.isFinite(event.startYearsAgo) ||
+    !Number.isFinite(event.endYearsAgo) ||
+    event.startYearsAgo < event.spotlightYearsAgo ||
+    event.spotlightYearsAgo < event.endYearsAgo ||
+    event.endYearsAgo < 0 ||
+    !expectedModes.has(event.mode) ||
+    !event.timeLabel ||
+    !event.title ||
+    (event.sites?.length || 0) > 8 ||
+    (event.routes?.length || 0) > 6
+  ) {
+    throw new Error(`${event.id} is invalid in the full catalog.`);
+  }
+}
 for (const event of catalog) {
   const sourceRow = markdownRows.find((row) => row.id === event.id);
   const catalogTitle = (
@@ -422,9 +471,15 @@ const spanSentinels = new Map([
   ["T1-059", [81, 35]],
   ["T1-060", [81, 35]],
   ["T1-062", [78, 0]],
+  ["T2-001", [74_000, 74_000]],
+  ["T2-003", [16_525, 7_625]],
+  ["T2-026", [2_231, 1_806]],
+  ["T2-093", [15, 0]],
+  ["T3-015", [1_485, 1_276]],
+  ["T3-097", [10, 6]],
 ]);
 for (const [eventId, expectedSpan] of spanSentinels) {
-  const event = catalog.find((candidate) => candidate.id === eventId);
+  const event = fullCatalog.find((candidate) => candidate.id === eventId);
   if (
     event?.startYearsAgo !== expectedSpan[0] ||
     event?.endYearsAgo !== expectedSpan[1]
@@ -433,6 +488,23 @@ for (const [eventId, expectedSpan] of spanSentinels) {
   }
 }
 vm.runInNewContext(rendererSource, sandbox, { filename: "globe-renderer.js" });
+const canvas = elements.get("#world-canvas");
+if (
+  sandbox.window.createWorldRenderer(canvas) !== null ||
+  canvas.dataset.renderer !== "fallback"
+) {
+  throw new Error("The renderer fallback check did not initialize.");
+}
+let rendererPickEventId = null;
+let rendererPickCallCount = 0;
+sandbox.window.createWorldRenderer = () => ({
+  resize() {},
+  render() {},
+  pickHistoricalEvent() {
+    rendererPickCallCount += 1;
+    return rendererPickEventId;
+  },
+});
 
 const source = fs.readFileSync(new URL("../app.js", import.meta.url), "utf8");
 if (!/STAR_DRIFT_SPEED = 3/.test(source)) {
@@ -447,7 +519,10 @@ if (
 }
 if (
   !/HISTORY_DURATION_SECONDS = 1200/.test(source) ||
-  !/speeds: \[0\.5, 1, 2, 5, 10\]/.test(source) ||
+  !/MIN_PRESENT_YEARS_PER_SECOND = 0\.5/.test(source) ||
+  !/MAX_PLAYBACK_MULTIPLIER = 100/.test(source) ||
+  !/MIN_PLAYBACK_MULTIPLIER/.test(source) ||
+  !/speedForSliderValue/.test(source) ||
   !/POINT_EVENT_VISIBILITY_SECONDS = 1\.4/.test(source) ||
   !/getActiveHistoricalEvents/.test(source) ||
   !/advanceTimeline/.test(source) ||
@@ -497,7 +572,7 @@ const instrumentedSource = source.replace(
       targetProgress: state.targetProgress,
       playing: state.playing,
       direction: state.direction,
-      speed: state.speeds[state.speedIndex],
+      speed: state.speed,
       selectedEventId: state.selectedEventId,
       activeEvents: activeEvents.map(({ event, timing }) => ({
         id: event.id,
@@ -537,6 +612,12 @@ if (
 ) {
   throw new Error("The animation loop did not start.");
 }
+if (
+  elements.get("#event-search-input").placeholder !==
+    "Search 265 historical events"
+) {
+  throw new Error("The event search does not expose the full catalog size.");
+}
 
 const cameraIsEqual = (first, second) =>
   Math.abs(first.longitude - second.longitude) < 1e-12 &&
@@ -566,16 +647,19 @@ if (
   );
 }
 
-const canvas = elements.get("#world-canvas");
 if (canvas.dataset.renderer !== "fallback") {
   throw new Error("The renderer did not select the 2D fallback without WebGL.");
 }
+rendererPickEventId = "T1-001";
 canvas.listeners.get("pointerdown")({ clientX: 400, clientY: 300, pointerId: 1 });
 canvas.listeners.get("pointermove")({ clientX: 440, clientY: 260, pointerId: 1 });
 canvas.listeners.get("pointerup")({ pointerId: 1 });
 const cameraAfterDrag = sandbox.window.inspectWorldViewState();
 if (cameraIsEqual(initialCamera, cameraAfterDrag)) {
   throw new Error("Direct globe dragging no longer rotates the model.");
+}
+if (rendererPickCallCount !== 0) {
+  throw new Error("Dragging the globe was mistaken for an event press.");
 }
 frameCallback(80);
 if (
@@ -635,6 +719,9 @@ canvas.listeners.get("pointermove")({
 canvas.listeners.get("pointerup")({ pointerId: 3 });
 canvas.listeners.get("pointerup")({ pointerId: 2 });
 frameCallback(96);
+if (rendererPickCallCount !== 0) {
+  throw new Error("Pinching the globe was mistaken for an event press.");
+}
 
 const keydown = windowListeners.get("keydown");
 sandbox.document.activeElement = canvas;
@@ -674,13 +761,50 @@ if (
   throw new Error("The playback button did not expose its paused state.");
 }
 
-const speedButton = elements.get("#speed-button");
-speedButton.listeners.get("click")();
+canvas.listeners.get("pointerdown")({
+  clientX: 520,
+  clientY: 320,
+  pointerId: 4,
+});
+canvas.listeners.get("pointerup")({
+  clientX: 520,
+  clientY: 320,
+  pointerId: 4,
+});
+const pressedEvent = fullCatalog.find((event) => event.id === "T1-001");
 if (
-  speedButton.textContent !== "2×" ||
-  speedButton.attributes.get("aria-label") !== "Playback speed: 2×"
+  rendererPickCallCount !== 1 ||
+  sandbox.window.inspectWorldViewState().selectedEventId !== "T1-001" ||
+  elements.get("#event-panel").hidden ||
+  elements.get("#active-event").hidden ||
+  elements.get("#active-event-title").textContent !== pressedEvent.title
 ) {
-  throw new Error("The speed button did not advance to the next rate.");
+  throw new Error("Pressing a globe model did not reveal its event name.");
+}
+elements.get("#event-panel-close").listeners.get("click")();
+elements.get("#event-panel").animationCalls.length = 0;
+
+const speedScrubber = elements.get("#speed-scrubber");
+const speedValue = elements.get("#speed-value");
+if (
+  speedValue.textContent !== "1×" ||
+  speedScrubber.attributes.get("aria-valuetext") !==
+    "1× normal timeline speed"
+) {
+  throw new Error("The speed slider did not initialize at the normal rate.");
+}
+const minimumSpeed = 0.5 / (226 / (0.05 * 1200));
+const speedSliderValueFor = (speed) =>
+  1000 * Math.log(speed / minimumSpeed) / Math.log(100 / minimumSpeed);
+speedScrubber.value = String(speedSliderValueFor(2));
+speedScrubber.listeners.get("input")();
+if (
+  Math.abs(sandbox.window.inspectWorldViewState().speed - 2) > 1e-12 ||
+  speedValue.textContent !== "2×" ||
+  speedScrubber.attributes.get("aria-valuetext") !==
+    "2× normal timeline speed"
+) {
+  throw new Error("The speed slider did not set a continuous playback rate.");
 }
 
 const scrubber = elements.get("#time-scrubber");
@@ -765,6 +889,8 @@ if (
       progressForYearsAgo(chicxulub.spotlightYearsAgo),
   ) > 1e-12 ||
   elements.get("#event-panel").hidden ||
+  elements.get("#active-event").hidden ||
+  elements.get("#active-event-title").textContent !== chicxulub.title ||
   !elements.get("#event-panel-title").textContent.includes("mass extinction") ||
   !elements.get("#event-panel-summary").textContent.includes(
     "global environmental disruption",
@@ -776,8 +902,11 @@ if (!cameraIsEqual(cameraBeforeSearch, searchedState)) {
   throw new Error("Event search unexpectedly took control of the globe camera.");
 }
 elements.get("#event-panel-close").listeners.get("click")();
-if (!elements.get("#event-panel").hidden) {
-  throw new Error("The event information panel did not close.");
+if (
+  !elements.get("#event-panel").hidden ||
+  !elements.get("#active-event").hidden
+) {
+  throw new Error("Closing an event did not hide its information.");
 }
 const panelAnimationDurations = elements.get("#event-panel")
   .animationCalls.map(({ options }) => options.duration);
@@ -788,6 +917,23 @@ if (
 ) {
   throw new Error("The event panel lost its enter or exit animation.");
 }
+
+searchInput.value = "T3-100";
+searchInput.listeners.get("input")();
+elements.get("#event-search-results").children[0].listeners.get("click")();
+const regionalEventState = sandbox.window.inspectWorldViewState();
+if (
+  regionalEventState.selectedEventId !== "T3-100" ||
+  !elements.get("#event-panel-title").textContent.includes(
+    "Türkiye–Syria earthquakes",
+  ) ||
+  !elements.get("#event-panel-summary").textContent.includes(
+    "widespread destruction",
+  )
+) {
+  throw new Error("Tier 2 and Tier 3 events are not searchable in the app.");
+}
+elements.get("#event-panel-close").listeners.get("click")();
 
 const decolonization = catalog.find((event) => event.id === "T1-059");
 searchInput.value = decolonization.id;
@@ -867,15 +1013,32 @@ if (Math.abs(slowFrameAdvance - 0.1 * 2 / 1200) > 1e-12) {
   );
 }
 
-for (const expectedLabel of ["5×", "10×", "0.5×", "1×", "2×"]) {
-  speedButton.listeners.get("click")();
-  if (
-    speedButton.textContent !== expectedLabel ||
-    speedButton.attributes.get("aria-label") !==
-      `Playback speed: ${expectedLabel}`
-  ) {
-    throw new Error(`The ${expectedLabel} playback speed is unavailable.`);
-  }
+speedScrubber.value = "0";
+speedScrubber.listeners.get("input")();
+speedScrubber.listeners.get("change")();
+if (
+  Math.abs(
+    sandbox.window.inspectWorldViewState().speed - minimumSpeed,
+  ) > 1e-12 ||
+  speedValue.textContent !== "½ yr/s" ||
+  speedScrubber.attributes.get("aria-valuetext") !==
+    "1 historical year every 2 seconds near the present" ||
+  !elements.get("#history-status").textContent.includes(
+    "1 historical year every 2 seconds",
+  )
+) {
+  throw new Error("The speed slider lost its one-year-per-two-seconds minimum.");
+}
+
+speedScrubber.value = "1000";
+speedScrubber.listeners.get("input")();
+if (
+  Math.abs(sandbox.window.inspectWorldViewState().speed - 100) > 1e-12 ||
+  speedValue.textContent !== "100×" ||
+  speedScrubber.attributes.get("aria-valuetext") !==
+    "100× normal timeline speed"
+) {
+  throw new Error("The speed slider lost its 100× maximum.");
 }
 
 const sampleEventSpan = (event, fractions) => {
@@ -919,12 +1082,8 @@ const eventsActiveIn1969 = new Set(
   sandbox.window.inspectWorldViewState().activeEvents
     .map((event) => event.id),
 );
-if (
-  !elements.get("#active-event-meta").textContent.includes(
-    `${eventsActiveIn1969.size - 1} other events also visible`,
-  )
-) {
-  throw new Error("Concurrent models are not summarized beside the main event.");
+if (!elements.get("#active-event").hidden) {
+  throw new Error("Timeline playback showed an event banner without selection.");
 }
 for (
   const eventId of [
@@ -983,15 +1142,11 @@ if (
   !sandbox.window.inspectWorldViewState().activeEvents.some(
     (event) => event.id === "T1-016",
   ) ||
-  elements.get("#active-event").hidden ||
-  elements.get("#active-event-title").textContent !== impactEvent.title ||
-  !elements.get("#active-event-meta").textContent.includes(
-    impactEvent.timeLabel,
-  ) ||
+  !elements.get("#active-event").hidden ||
   elements.get("#era-value").textContent.includes("Chicxulub")
 ) {
   throw new Error(
-    "The Chicxulub scene lost its visible identity or generic timeline context.",
+    "Automatic events changed the timeline context or exposed the banner.",
   );
 }
 frameCallback(rateTimestamp);

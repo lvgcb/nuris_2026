@@ -18,7 +18,7 @@
   --control-muted: oklch(0.74 0 0);
   --control-track: oklch(0.96 0 0 / 0.42);
   --control-recess: oklch(0.12 0 0 / 0.92);
-  --control-height: 5.5rem;
+  --control-height: 7.25rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -474,7 +474,7 @@ button {
   min-width: 0;
   height: 100%;
   align-content: center;
-  padding-inline: var(--space-6);
+  padding: var(--space-2) var(--space-6) var(--space-3);
   border: 0;
 }
 
@@ -519,14 +519,13 @@ button {
 
 .transport {
   display: grid;
-  grid-template-columns: 4.75rem minmax(0, 1fr) 4.75rem;
+  grid-template-columns: 4.75rem minmax(0, 1fr);
   align-items: center;
   min-height: var(--control-height);
   gap: 0;
 }
 
-.play-button,
-.speed-button {
+.play-button {
   display: grid;
   width: 3rem;
   height: 3rem;
@@ -572,21 +571,12 @@ button {
   transform: scale(1);
 }
 
-.speed-button {
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
-.play-button:active,
-.speed-button:active {
+.play-button:active {
   opacity: 1;
   transform: scale(0.97);
 }
 
-.play-button:disabled,
-.speed-button:disabled {
+.play-button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
@@ -596,6 +586,86 @@ button {
   display: grid;
   height: 2.75rem;
   align-items: center;
+}
+
+.speed-control {
+  display: grid;
+  min-width: 0;
+  height: 2.75rem;
+  grid-template-columns: auto minmax(5rem, 1fr) 4.5rem;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.speed-label,
+.speed-value {
+  color: var(--control-muted);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+.speed-label {
+  text-transform: uppercase;
+}
+
+.speed-value {
+  color: var(--control-ink);
+  text-align: end;
+}
+
+.speed-scrubber {
+  --speed-progress: 30.5%;
+  width: 100%;
+  height: 2.75rem;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.speed-scrubber::-webkit-slider-runnable-track {
+  height: 0.125rem;
+  border-radius: 999px;
+  background:
+    linear-gradient(var(--control-ink), var(--control-ink)) 0 / var(--speed-progress) 100% no-repeat,
+    var(--control-track);
+}
+
+.speed-scrubber::-moz-range-track {
+  height: 0.125rem;
+  border-radius: 999px;
+  background: var(--control-track);
+}
+
+.speed-scrubber::-moz-range-progress {
+  height: 0.125rem;
+  border-radius: 999px;
+  background: var(--control-ink);
+}
+
+.speed-scrubber::-webkit-slider-thumb {
+  width: 0.875rem;
+  height: 0.875rem;
+  margin-top: -0.375rem;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0.1875rem solid var(--control-recess);
+  border-radius: 50%;
+  background: var(--control-ink);
+  box-shadow: 0 0 0 1px var(--control-ink);
+}
+
+.speed-scrubber::-moz-range-thumb {
+  width: 0.5rem;
+  height: 0.5rem;
+  border: 0.1875rem solid var(--control-recess);
+  border-radius: 50%;
+  background: var(--control-ink);
+  box-shadow: 0 0 0 1px var(--control-ink);
 }
 
 .scrubber {
@@ -730,7 +800,7 @@ noscript {
 
 @media (max-width: 39.9375rem) {
   :root {
-    --control-height: 6rem;
+    --control-height: 8rem;
   }
 
   .timeline {
@@ -776,7 +846,7 @@ noscript {
   }
 
   .transport {
-    grid-template-columns: 3.75rem minmax(0, 1fr) 3.75rem;
+    grid-template-columns: 3.75rem minmax(0, 1fr);
   }
 
   .timeline-core {
@@ -808,6 +878,16 @@ noscript {
   .scrubber {
     height: 2.5rem;
   }
+
+  .speed-control,
+  .speed-scrubber {
+    height: 2.5rem;
+  }
+
+  .speed-control {
+    grid-template-columns: auto minmax(4rem, 1fr) 3.75rem;
+    gap: var(--space-2);
+  }
 }
 
 @media (orientation: landscape) and (max-height: 31.25rem) {
@@ -830,13 +910,13 @@ noscript {
     bottom: var(--space-4);
     left: auto;
     width: min(34rem, 62%);
-    min-height: 4.75rem;
+    min-height: 6.75rem;
     transform: none;
   }
 
   .active-event {
     right: var(--space-4);
-    bottom: calc(var(--space-4) + 4.75rem + var(--space-2));
+    bottom: calc(var(--space-4) + 6.75rem + var(--space-2));
     left: auto;
     width: min(34rem, 62%);
     justify-items: start;
@@ -845,7 +925,7 @@ noscript {
   }
 
   .transport {
-    min-height: 4.75rem;
+    min-height: 6.75rem;
   }
 
   .time-readout {
@@ -877,7 +957,6 @@ noscript {
 
 @media (hover: hover) and (pointer: fine) {
   .play-button:hover,
-  .speed-button:hover,
   .event-search-clear:hover,
   .event-panel-close:hover {
     opacity: 1;
@@ -911,7 +990,6 @@ noscript {
 
   .timeline,
   .play-button,
-  .speed-button,
   .event-search-shell,
   .event-search-results,
   .event-panel,

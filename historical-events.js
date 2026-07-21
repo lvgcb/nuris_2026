@@ -1691,21 +1691,326 @@
     return value;
   };
 
+  const stripMarkdown = (value) =>
+    String(value || "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/[*_]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const parseHistoricalRows = (markdown) => {
+    if (typeof markdown !== "string") return [];
+
+    const rows = [];
+    const ids = new Set();
+    for (const line of markdown.split(/\r?\n/)) {
+      if (!/^\|\s*T[123]-\d{3}\s*\|/.test(line)) continue;
+      const cells = line
+        .split("|")
+        .slice(1, -1)
+        .map((cell) => cell.trim());
+      if (cells.length !== 5) {
+        throw new Error("Historical event row has an invalid column count.");
+      }
+
+      const [id, timeLabel, detail, where, animation] = cells;
+      const titleMatch = detail.match(/^\*\*(.+?)\*\*\s*(.*)$/);
+      if (!titleMatch || ids.has(id)) {
+        throw new Error(`Historical event ${id} is malformed or duplicated.`);
+      }
+      ids.add(id);
+      rows.push({
+        id,
+        timeLabel,
+        title: stripMarkdown(titleMatch[1]).replace(/\.([”’"]?)$/, "$1"),
+        summary: stripMarkdown(titleMatch[2]),
+        where,
+        animation: stripMarkdown(animation),
+      });
+    }
+    return rows;
+  };
+
+  const makeParsedSpan = (startYearsAgo, endYearsAgo, openEnded = false) => {
+    const start = Math.max(startYearsAgo, endYearsAgo, 0);
+    const end = openEnded ? 0 : Math.max(Math.min(startYearsAgo, endYearsAgo), 0);
+    const spotlightYearsAgo = start === end
+      ? start
+      : end + (start - end) * (openEnded ? 0.8 : 0.5);
+    return { startYearsAgo: start, endYearsAgo: end, spotlightYearsAgo };
+  };
+
+  const parseHistoricalSpan = (timeLabel) => {
+    const normalized = String(timeLabel)
+      .replace(/(\d),(?=\d)/g, "$1")
+      .replace(/[−—]/g, "–");
+    const openEnded = /\bpresent\b|\bonward\b|\band after\b|consequences continuing|following wars/i.test(
+      normalized,
+    );
+
+    const yearsAgoMatch = normalized.match(
+      /(\d+(?:\.\d+)?)\s*(?:–\s*(\d+(?:\.\d+)?))?\s+years?\s+ago/i,
+    );
+    if (yearsAgoMatch) {
+      const first = Number(yearsAgoMatch[1]);
+      const second = Number(yearsAgoMatch[2] || yearsAgoMatch[1]);
+      return makeParsedSpan(first, second, openEnded);
+    }
+
+    const centuryMatch = normalized.match(
+      /\b(early|late)?\s*(\d+)(?:st|nd|rd|th)(?:\s*–\s*(?:(early|late)\s*)?(\d+)(?:st|nd|rd|th))?\s+centur(?:y|ies)\s+(BCE|CE)\b/i,
+    );
+    if (centuryMatch) {
+      const firstCentury = Number(centuryMatch[2]);
+      const secondCentury = Number(centuryMatch[4] || centuryMatch[2]);
+      const era = centuryMatch[5].toUpperCase();
+      let firstYear;
+      let lastYear;
+      if (era === "BCE") {
+        firstYear = firstCentury * 100;
+        lastYear = (secondCentury - 1) * 100 + 1;
+      } else {
+        firstYear = (firstCentury - 1) * 100 + 1;
+        lastYear = secondCentury * 100;
+        if (!centuryMatch[4] && centuryMatch[1]?.toLowerCase() === "early") {
+          lastYear = firstYear + 32;
+        } else if (
+          !centuryMatch[4] &&
+          centuryMatch[1]?.toLowerCase() === "late"
+        ) {
+          firstYear += 66;
+        }
+      }
+      return makeParsedSpan(
+        era === "BCE" ? bce(firstYear) : ce(firstYear),
+        era === "BCE" ? bce(lastYear) : ce(lastYear),
+        openEnded,
+      );
+    }
+
+    const markers = [...normalized.matchAll(/\b(BCE|CE)\b/gi)].map(
+      (match) => ({ era: match[1].toUpperCase(), index: match.index }),
+    );
+    let tokens = [...normalized.matchAll(/\b(\d{3,5})(s?)\b/g)];
+    if (!tokens.length) {
+      tokens = [...normalized.matchAll(/\b(\d{1,2})\s*(?=BCE|CE\b)/gi)];
+    }
+    if (!tokens.length) {
+      throw new Error(`Cannot parse historical date: ${timeLabel}`);
+    }
+
+    const onlyEra = markers.length && markers.every(
+      (marker) => marker.era === markers[0].era,
+    )
+      ? markers[0].era
+      : null;
+    const boundaries = [];
+    for (const token of tokens) {
+      const year = Number(token[1]);
+      const decade = token[2]?.toLowerCase() === "s";
+      const era = onlyEra || markers.find(
+        (marker) => marker.index >= token.index + token[0].length,
+      )?.era || markers.at(-1)?.era || "CE";
+      const finalYear = decade ? year + 9 : year;
+      if (era === "BCE") {
+        boundaries.push(bce(finalYear), bce(year));
+      } else {
+        boundaries.push(ce(year), Math.max(0, ce(finalYear)));
+      }
+    }
+
+    if (/following decades/i.test(normalized)) {
+      const latestYear = Math.max(...tokens.map((token) => Number(token[1])));
+      boundaries.push(Math.max(0, ce(latestYear + 30)));
+    } else if (/following campaign/i.test(normalized)) {
+      const latestYear = Math.max(...tokens.map((token) => Number(token[1])));
+      boundaries.push(Math.max(0, ce(latestYear + 1)));
+    }
+
+    return makeParsedSpan(
+      Math.max(...boundaries),
+      Math.min(...boundaries),
+      openEnded,
+    );
+  };
+
+  const LOCATION_HINTS = [
+    [/israel|palestine|gaza|jerusalem|levant/, [35, 31]],
+    [/sahara|sahel/, [10, 20]],
+    [/cameroon|nigeria|congo basin/, [18, 2]],
+    [/south africa/, [25, -29]],
+    [/africa/, [20, 5]],
+    [/punjab|ganges|south asia|india|pataliputra|ujjain/, [78, 24]],
+    [/vietnam|laos|cambodia|southeast asia/, [105, 15]],
+    [/korea/, [127, 37]],
+    [/japan|tokyo/, [139, 36]],
+    [/china|beijing|manchuria|hangzhou|luoyang|chang.an/, [108, 35]],
+    [/east asia/, [115, 35]],
+    [/syria|anatolia|türkiye/, [38, 36]],
+    [/mesopotamia|baghdad|iraq/, [44, 33]],
+    [/iran/, [53, 32]],
+    [/arabia|mecca/, [45, 24]],
+    [/eastern mediterranean|aegean|greece|constantinople/, [25, 38]],
+    [/suez|egypt|nile/, [31, 29]],
+    [/scandinavia/, [16, 62]],
+    [/britain|united kingdom|england|london|cambridge/, [-2, 53]],
+    [/ireland/, [-8, 53]],
+    [/france|paris/, [2, 47]],
+    [/germany|berlin|holy roman/, [11, 51]],
+    [/western europe|europe/, [10, 50]],
+    [/ukraine|crimea|donbas/, [31, 49]],
+    [/balkans|slovenia|croatia|bosnia|serbia|kosovo/, [20, 44]],
+    [/moscow|russia|siberia/, [70, 55]],
+    [/united states|\bus\b|north america/, [-98, 39]],
+    [/mexico|tenochtitlan|tlaxcala/, [-102, 23]],
+    [/south america|latin america/, [-61, -15]],
+    [/atlantic/, [-30, 20]],
+    [/australia/, [134, -25]],
+    [/taiwan|oceania|pacific/, [145, 5]],
+    [/mali|niani/, [-4, 16]],
+  ];
+
+  const coordinatesForRow = (where) => {
+    if (/lunar coordinates/i.test(where)) return [];
+    return [...where.matchAll(/`\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*`/g)]
+      .map((match) => [Number(match[2]), Number(match[1])])
+      .filter(([longitude, latitude]) => (
+        Math.abs(longitude) <= 180 && Math.abs(latitude) <= 90
+      ))
+      .slice(0, 8);
+  };
+
+  const inferGlobalScope = (where) => {
+    if (/\bglobal\b|worldwide|all inhabited continents/i.test(where)) {
+      return true;
+    }
+    const worldRegions = [
+      /africa/i,
+      /asia/i,
+      /europe/i,
+      /america/i,
+      /australia|oceania|pacific islands/i,
+    ];
+    return worldRegions.filter((region) => region.test(where)).length >= 3;
+  };
+
+  const inferMode = ({ title }) => {
+    const text = title.toLowerCase();
+    if (/\bwars?\b|battle|massacre|genocide|famine|earthquake|tsunami|eruption|explosion|disaster|collapse|attack|pogrom|crackdown|blockade|bombing|assassination|plague|pandemic|cholera|extinction|forced-labor regime/.test(text)) {
+      return "crisis";
+    }
+    if (/sea-level|climate event|aridification|green sahara|atmospheric|global warming/.test(text)) {
+      return "planetary";
+    }
+    if (/discovery|development|refinement|experiment|improvements|first controlled/.test(text)) {
+      return "emergence";
+    }
+    if (/trade|exchange|network|commercial|communication|scholar|knowledge|paper|publication|scientific|physics|genome|telephone|agreement|declaration|conference|integration|buddhism|library|principia|telescopic|galleon|canal|voyage|satellite|sputnik|apollo|moon landing/.test(text)) {
+      return "network";
+    }
+    if (/migration|dispersal|expansion|conquest|campaign|colonization|march|partition|independence|liberation|uprising|revolution|gold rush|ocean settlement/.test(text)) {
+      return "movement";
+    }
+    return "system";
+  };
+
+  const inferSensitivity = ({ title, summary }) => {
+    const text = `${title} ${summary}`.toLowerCase();
+    const sensitivity = [];
+    if (/forced migration|deport|refugee|displacement|expulsion|ethnic cleansing/.test(text)) {
+      sensitivity.push("forced_displacement");
+    }
+    if (/enslav|\bslavery\b|\bslave trade\b/.test(text)) {
+      sensitivity.push("enslavement");
+    }
+    if (/colonial|colonization|colonisation/.test(text)) {
+      sensitivity.push("colonialism");
+    }
+    if (/plague|pandemic|epidemic|cholera|smallpox|disease/.test(text)) {
+      sensitivity.push("disease");
+    }
+    if (/\bwar\b|\bwars\b|battle|massacre|genocide|bombing|attack|atrocit|mass killing|pogrom|crackdown|political violence/.test(text)) {
+      sensitivity.push("mass_violence");
+    }
+    return sensitivity;
+  };
+
+  const parsedEvent = (row) => {
+    const eventSpan = parseHistoricalSpan(row.timeLabel);
+    const global = inferGlobalScope(row.where);
+    const coordinates = coordinatesForRow(row.where);
+    const inferredFocus = LOCATION_HINTS.find(([pattern]) =>
+      pattern.test(row.where.toLowerCase()),
+    )?.[1] || null;
+    const focus = coordinates[0] || (global ? null : inferredFocus);
+    const sites = coordinates.length
+      ? coordinates
+      : focus
+        ? [focus]
+        : [];
+    const mode = inferMode(row);
+    const connectSites = sites.length > 1 && (
+      /→|↔/.test(row.where) || mode === "network" || mode === "movement"
+    );
+    const routes = connectSites
+      ? sites.slice(1, 7).map((site, index) => [
+        ...sites[index],
+        ...site,
+      ])
+      : [];
+    return {
+      id: row.id,
+      tier: Number(row.id[1]),
+      title: row.title,
+      timeLabel: row.timeLabel,
+      accessibleDescription: row.summary,
+      ...eventSpan,
+      mode,
+      tone: mode === "crisis"
+        ? "ash"
+        : mode === "planetary" || mode === "network"
+          ? "cool"
+          : mode === "movement"
+            ? "neutral"
+            : "gold",
+      global,
+      focus,
+      sites,
+      routes,
+      flow: mode === "movement" && /spread|expand|radiate|fan out|outward/i.test(
+        row.animation,
+      )
+        ? "diverge"
+        : undefined,
+      sensitivity: inferSensitivity(row),
+      kind: "generic",
+    };
+  };
+
+  const tierOneById = new Map(records.map((record) => [record.id, record]));
+
+  window.parseHistoricalEvents = (markdown) => {
+    const rows = parseHistoricalRows(markdown);
+    const rowIds = new Set(rows.map((row) => row.id));
+    if (records.some((record) => !rowIds.has(record.id))) {
+      throw new Error("The historical source is missing curated Tier 1 events.");
+    }
+    return deepFreeze(rows.map((row) =>
+      tierOneById.get(row.id) || parsedEvent(row),
+    ));
+  };
+
   window.parseHistoricalEventSummaries = (markdown) => {
     if (typeof markdown !== "string") return Object.freeze({});
 
     const summaries = {};
-    const tierOneRow =
-      /^\|\s*(T1-\d{3})\s*\|\s*[^|]+\|\s*\*\*[^*]+\*\*\s*([^|]+?)\s*\|/gm;
-    for (const match of markdown.matchAll(tierOneRow)) {
-      summaries[match[1]] = match[2]
-        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-        .replace(/`([^`]+)`/g, "$1")
-        .replace(/\s+/g, " ")
-        .trim();
+    for (const row of parseHistoricalRows(markdown)) {
+      summaries[row.id] = row.summary;
     }
     return Object.freeze(summaries);
   };
 
   window.WORLD_TIER1_EVENTS = deepFreeze(records);
+  window.WORLD_HISTORY_EVENTS = window.WORLD_TIER1_EVENTS;
 })();

@@ -110,6 +110,12 @@ const DEFAULT_MOTION_BY_SCENE = Object.freeze({
   settlement_damage: "contract",
 });
 
+const eventSensitivity = (event) =>
+  CURATED_SENSITIVITY_BY_EVENT[event?.id] ||
+  (Array.isArray(event?.sensitivity)
+    ? event.sensitivity
+    : Object.freeze([]));
+
 export const MOTIONS_BY_SCENE = Object.freeze({
   planetary_fragments: Object.freeze(["gather", "emerge"]),
   tectonic_assembly: Object.freeze(["gather", "spread", "settle"]),
@@ -280,7 +286,7 @@ function chooseFallbackScene(event) {
   if (/industr|steam|electric|manufactur/.test(title)) {
     return "industrial_rise";
   }
-  if (/space age|satellite|orbital/.test(title)) {
+  if (/space age|satellite|orbital|sputnik|apollo|moon landing/.test(title)) {
     return "orbital_system";
   }
   if (
@@ -290,10 +296,10 @@ function chooseFallbackScene(event) {
   ) {
     return "knowledge_diffusion";
   }
-  if (/pandemic|black death|hiv|aids|influenza|covid/.test(title)) {
+  if (/pandemic|black death|hiv|aids|influenza|covid|plague|cholera|smallpox/.test(title)) {
     return "epidemic_response";
   }
-  if (/world war|war$|collapse/.test(title)) {
+  if (/world war|\bwars?\b|battle|collapse|massacre|genocide|bombing|earthquake|tsunami|eruption|disaster|famine|pogrom|attack/.test(title)) {
     return "settlement_damage";
   }
   if (/city|cities|urban|settlement/.test(title)) {
@@ -397,8 +403,7 @@ export function fallbackChoreographyForEvent(event) {
   }
   const siteCount = Math.max(0, event?.sites?.length || 0);
   const routeCount = Math.max(0, event?.routes?.length || 0);
-  const sensitivity =
-    CURATED_SENSITIVITY_BY_EVENT[event?.id] || Object.freeze([]);
+  const sensitivity = eventSensitivity(event);
   const density = clamp(
     Math.round(8 + siteCount * 0.8 + routeCount * 0.45),
     6,
@@ -485,8 +490,7 @@ export function sanitizeChoreography(
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, 180) || fallback.rationale;
-  const sensitivity =
-    CURATED_SENSITIVITY_BY_EVENT[event?.id] || Object.freeze([]);
+  const sensitivity = eventSensitivity(event);
 
   return Object.freeze({
     version: CHOREOGRAPHY_VERSION,

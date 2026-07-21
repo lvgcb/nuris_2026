@@ -9,7 +9,7 @@
       content="Explore the history of Earth and humanity on a continuously changing globe."
     />
     <title>World View Model</title>
-    <link rel="stylesheet" href="styles.css?v=20260721-20" />
+    <link rel="stylesheet" href="styles.css?v=20260721-24" />
   </head>
   <body>
     <a class="skip-link" href="#time-controls">Skip to time controls</a>
@@ -35,7 +35,7 @@
               aria-describedby="event-search-help"
               autocomplete="off"
               spellcheck="false"
-              placeholder="Search 70 turning points"
+              placeholder="Search historical events"
             />
           </label>
           <button
@@ -178,11 +178,23 @@
                 <i></i>
               </div>
             </div>
-          </div>
 
-          <button class="speed-button" id="speed-button" type="button" aria-label="Playback speed: 1×">
-            1×
-          </button>
+            <div class="speed-control">
+              <span class="speed-label" aria-hidden="true">Speed</span>
+              <input
+                id="speed-scrubber"
+                class="speed-scrubber"
+                type="range"
+                min="0"
+                max="1000"
+                value="305"
+                step="any"
+                aria-label="Playback speed"
+                aria-valuetext="1× normal timeline speed"
+              />
+              <output id="speed-value" class="speed-value" for="speed-scrubber">1×</output>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -191,6 +203,6 @@
 
     <noscript>This experience needs JavaScript to animate the globe and timeline.</noscript>
     <script src="continent-model.js"></script>
-    <script type="module" src="bootstrap.js?v=20260721-21"></script>
+    <script type="module" src="bootstrap.js?v=20260721-25"></script>
   </body>
 </html>

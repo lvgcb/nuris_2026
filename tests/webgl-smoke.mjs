@@ -85,6 +85,9 @@ authoredSettlementGeometry.userData.map = authoredSettlementMap;
 const listeners = new Map();
 const canvas = {
   dataset: {},
+  getBoundingClientRect() {
+    return { left: 0, top: 0, width: 1280, height: 800 };
+  },
   addEventListener(type, listener) {
     listeners.set(type, listener);
   },
@@ -423,6 +426,26 @@ if (
     "The bounded background layer displaced the detailed event overlay.",
   );
 }
+renderer.scene.updateMatrixWorld(true);
+const detailedCueCore = renderer.historicalBackgroundCues[0]
+  .activeForm.parts["emergence-core"];
+const detailedCuePoint = detailedCueCore
+  .getWorldPosition(new THREE.Vector3())
+  .project(renderer.camera);
+if (
+  renderer.pickHistoricalEvent(
+    (detailedCuePoint.x + 1) * 640,
+    (1 - detailedCuePoint.y) * 400,
+  ) !== detailedWithBackground.id
+) {
+  throw new Error("Clicking a visible event model did not return its event ID.");
+}
+if (
+  renderer.pickHistoricalEvent(-1, 400) !== null ||
+  renderer.pickHistoricalEvent(10, 10) !== null
+) {
+  throw new Error("Blank space was treated as a historical event model.");
+}
 
 renderEvent(genericEvent("planet", "planetary", { global: true }));
 if (
@@ -637,6 +660,27 @@ if (
   throw new Error(
     "Authored choreography models are not shared safely across actors.",
   );
+}
+renderer.scene.updateMatrixWorld(true);
+const settlementPosition = firstSettlementModel.geometry
+  .getAttribute("position");
+const settlementPickPoint = new THREE.Vector3();
+for (let index = 0; index < 3; index += 1) {
+  settlementPickPoint.add(
+    new THREE.Vector3().fromBufferAttribute(settlementPosition, index),
+  );
+}
+settlementPickPoint
+  .multiplyScalar(1 / 3)
+  .applyMatrix4(firstSettlementModel.matrixWorld)
+  .project(renderer.camera);
+if (
+  renderer.pickHistoricalEvent(
+    (settlementPickPoint.x + 1) * 640,
+    (1 - settlementPickPoint.y) * 400,
+  ) !== directedSettlement.id
+) {
+  throw new Error("Clicking a detailed 3D model did not select its event.");
 }
 const settledEnsembleScale = renderer.choreographyActors[9].group.scale.x;
 renderEvent({ ...directedSettlement, phase: 0.4 });

@@ -26,7 +26,7 @@ Make the scale and sequence of Earth history intuitive without asking the learne
 - A finite library of restrained 3D museum scenes for geology, ecosystems, migration, settlement, exchange, industry, institutions, crises, and orbital history
 - Gemini-assisted scene direction that selects only from that validated library; the browser still animates every frame deterministically from timeline progress
 - A brief high-contrast hold and mobile-scaled event cues so each animation remains legible at classroom distance
-- A steady twenty-minute 1× recap, with 0.5×, 1×, 2×, 5×, and 10× controls whose speed never changes because of events
+- A steady twenty-minute 1× recap with a continuous logarithmic speed rail, ranging from one historical year every two seconds near the present to 100× normal speed; events never alter the chosen rate
 - Smooth scrubbing between eras
 - A minimal era name and date readout
 - Search across all 70 Tier 1 turning points by event name, date, or catalog ID
