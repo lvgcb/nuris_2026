@@ -4,6 +4,86 @@
   // Coordinates are [longitude, latitude]. For deep-time events, modern
   // coordinates are schematic camera anchors only, not claims about ancient
   // coastlines or the exact position of reconstructed continents.
+  const PRESENT_YEAR = 2026;
+  const ce = (year) => PRESENT_YEAR - year;
+  const bce = (year) => PRESENT_YEAR + year - 1;
+  const span = (startYearsAgo, endYearsAgo = startYearsAgo) =>
+    Object.freeze({ startYearsAgo, endYearsAgo });
+
+  // Spans run from the older boundary to the younger boundary.
+  const EVENT_SPANS = Object.freeze({
+    "T1-001": span(4_540_000_000),
+    "T1-002": span(4_510_000_000, 4_470_000_000),
+    "T1-003": span(4_400_000_000, 4_000_000_000),
+    "T1-004": span(3_700_000_000, 3_500_000_000),
+    "T1-005": span(2_450_000_000, 2_050_000_000),
+    "T1-006": span(1_900_000_000, 1_600_000_000),
+    "T1-007": span(800_000_000, 635_000_000),
+    "T1-008": span(635_000_000, 539_000_000),
+    "T1-009": span(538_800_000, 520_000_000),
+    "T1-010": span(470_000_000, 430_000_000),
+    "T1-011": span(390_000_000, 360_000_000),
+    "T1-012": span(335_000_000, 250_000_000),
+    "T1-013": span(252_000_000),
+    "T1-014": span(200_000_000, 0),
+    "T1-015": span(140_000_000, 100_000_000),
+    "T1-016": span(66_000_000),
+    "T1-017": span(56_000_000),
+    "T1-018": span(7_000_000, 5_000_000),
+    "T1-019": span(3_300_000, 2_600_000),
+    "T1-020": span(1_900_000, 800_000),
+    "T1-021": span(300_000),
+    "T1-022": span(100_000, 40_000),
+    "T1-023": span(70_000, 45_000),
+    "T1-024": span(16_000, 14_000),
+    "T1-025": span(bce(9700), 0),
+    "T1-026": span(bce(10_000), bce(4000)),
+    "T1-027": span(bce(4000), bce(3000)),
+    "T1-028": span(bce(3300), bce(1200)),
+    "T1-029": span(bce(1200), bce(1000)),
+    "T1-030": span(bce(800), bce(200)),
+    "T1-031": span(bce(550), bce(330)),
+    "T1-032": span(bce(334), bce(323)),
+    "T1-033": span(bce(221), bce(191)),
+    "T1-034": span(bce(130), ce(1453)),
+    "T1-035": span(bce(27), ce(1453)),
+    "T1-036": span(ce(1), ce(700)),
+    "T1-037": span(ce(200), ce(900)),
+    "T1-038": span(ce(300), ce(700)),
+    "T1-039": span(ce(610), ce(750)),
+    "T1-040": span(ce(600), ce(1400)),
+    "T1-041": span(ce(1206), ce(1368)),
+    "T1-042": span(ce(1346), ce(1353)),
+    "T1-043": span(ce(1400), ce(1650)),
+    "T1-044": span(ce(1400), ce(1600)),
+    "T1-045": span(ce(1492), 0),
+    "T1-046": span(ce(1500), ce(1900)),
+    "T1-047": span(ce(1517), ce(1648)),
+    "T1-048": span(ce(1543), ce(1700)),
+    "T1-049": span(ce(1680), ce(1800)),
+    "T1-050": span(ce(1760), ce(1914)),
+    "T1-051": span(ce(1765), ce(1826)),
+    "T1-052": span(ce(1800), ce(1920)),
+    "T1-053": span(ce(1830), ce(1914)),
+    "T1-054": span(ce(1914), ce(1918)),
+    "T1-055": span(ce(1917), ce(1923)),
+    "T1-056": span(ce(1918), ce(1920)),
+    "T1-057": span(ce(1929), ce(1939)),
+    "T1-058": span(ce(1939), ce(1945)),
+    "T1-059": span(ce(1945), ce(1991)),
+    "T1-060": span(ce(1945), ce(1991)),
+    "T1-061": span(ce(1940), 0),
+    "T1-062": span(ce(1948), 0),
+    "T1-063": span(ce(1950), 0),
+    "T1-064": span(ce(1957), 0),
+    "T1-065": span(ce(1940), 0),
+    "T1-066": span(ce(1969), 0),
+    "T1-067": span(ce(1989), ce(1991)),
+    "T1-068": span(ce(1981), 0),
+    "T1-069": span(ce(1970), 0),
+    "T1-070": span(ce(2019), 0),
+  });
+
   const event = (
     id,
     timeLabel,
@@ -16,19 +96,40 @@
     sites = [],
     routes = [],
     extra = {},
-  ) => ({
-    id,
-    title,
-    timeLabel,
-    spotlightYearsAgo,
-    mode,
-    tone,
-    global,
-    focus,
-    sites,
-    routes,
-    ...extra,
-  });
+  ) => {
+    const eventSpan = EVENT_SPANS[id];
+    if (!eventSpan) {
+      throw new Error(`Historical event ${id} is missing its time span.`);
+    }
+    const { startYearsAgo, endYearsAgo } = eventSpan;
+    if (
+      !Number.isFinite(startYearsAgo) ||
+      !Number.isFinite(endYearsAgo) ||
+      !Number.isFinite(spotlightYearsAgo) ||
+      startYearsAgo < endYearsAgo ||
+      spotlightYearsAgo > startYearsAgo ||
+      spotlightYearsAgo < endYearsAgo
+    ) {
+      throw new Error(
+        `Historical event ${id} has an invalid time span.`,
+      );
+    }
+    return {
+      id,
+      title,
+      timeLabel,
+      spotlightYearsAgo,
+      mode,
+      tone,
+      global,
+      focus,
+      sites,
+      routes,
+      ...extra,
+      startYearsAgo,
+      endYearsAgo,
+    };
+  };
 
   const records = [
     event(
@@ -1588,6 +1689,22 @@
       Object.freeze(value);
     }
     return value;
+  };
+
+  window.parseHistoricalEventSummaries = (markdown) => {
+    if (typeof markdown !== "string") return Object.freeze({});
+
+    const summaries = {};
+    const tierOneRow =
+      /^\|\s*(T1-\d{3})\s*\|\s*[^|]+\|\s*\*\*[^*]+\*\*\s*([^|]+?)\s*\|/gm;
+    for (const match of markdown.matchAll(tierOneRow)) {
+      summaries[match[1]] = match[2]
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+    return Object.freeze(summaries);
   };
 
   window.WORLD_TIER1_EVENTS = deepFreeze(records);

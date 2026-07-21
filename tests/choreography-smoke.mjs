@@ -156,22 +156,212 @@ const requiredPublicFiles = [
   "styles.css",
   "continent-model.js",
   "bootstrap.js",
+  "model-library.js",
   "historical-events.js",
+  "HISTORICAL_EVENTS.md",
   "gemini-choreography.js",
   "choreography-schema.js",
   "globe-renderer.js",
   "app.js",
   "vendor/three.module.min.js",
   "vendor/three.core.min.js",
+  "vendor/addons/loaders/GLTFLoader.js",
+  "vendor/addons/utils/BufferGeometryUtils.js",
+  "vendor/addons/utils/SkeletonUtils.js",
   "assets/earth-day.jpg",
   "assets/earth-night.jpg",
+  "assets/models/planet.glb",
+  "assets/models/terrain.glb",
+  "assets/models/wave.glb",
+  "assets/models/iceberg.glb",
+  "assets/models/cloud.glb",
+  "assets/models/cell.glb",
+  "assets/models/tree.glb",
+  "assets/models/human.glb",
+  "assets/models/tool.glb",
+  "assets/models/cargo.glb",
+  "assets/models/book.glb",
+  "assets/models/settlement.glb",
+  "assets/models/agriculture.glb",
+  "assets/models/ship.glb",
+  "assets/models/industry.glb",
+  "assets/models/institution.glb",
+  "assets/models/orbital.glb",
+  "assets/models/health.glb",
+  "assets/models/ruins.glb",
 ];
+const modelLibrarySource = fs.readFileSync(
+  new URL("../model-library.js", import.meta.url),
+  "utf8",
+);
+for (const scene of CHOREOGRAPHY_SCENES) {
+  if (!modelLibrarySource.includes(`${scene}:`)) {
+    throw new Error(`Missing semantic 3D model mapping: ${scene}`);
+  }
+}
 for (const publicFile of requiredPublicFiles) {
   if (!isPublicFile(publicFile)) {
     throw new Error(
       `The server blocks required runtime file: ${publicFile}`,
     );
   }
+}
+const modelFiles = requiredPublicFiles.filter((file) =>
+  file.endsWith(".glb"),
+);
+let modelBytes = 0;
+for (const modelFile of modelFiles) {
+  const modelUrl = new URL(`../${modelFile}`, import.meta.url);
+  const bytes = fs.readFileSync(modelUrl);
+  modelBytes += bytes.length;
+  if (
+    bytes.toString("ascii", 0, 4) !== "glTF" ||
+    bytes.readUInt32LE(4) !== 2 ||
+    bytes.readUInt32LE(8) !== bytes.length
+  ) {
+    throw new Error(`Invalid GLB asset: ${modelFile}`);
+  }
+}
+if (modelBytes > 2_500_000) {
+  throw new Error("The hybrid 3D model payload exceeds its 2.5 MB budget.");
+}
+globalThis.self = globalThis;
+const [THREE, { GLTFLoader }, { flattenModel }] = await Promise.all([
+  import("../vendor/three.module.min.js"),
+  import("../vendor/addons/loaders/GLTFLoader.js"),
+  import("../model-library.js"),
+]);
+const modelLoader = new GLTFLoader();
+const textureProbe = new THREE.DataTexture(
+  new Uint8Array([255, 255, 255, 255]),
+  1,
+  1,
+  THREE.RGBAFormat,
+);
+const groupedSource = new THREE.BufferGeometry();
+groupedSource.setAttribute(
+  "position",
+  new THREE.Float32BufferAttribute([
+    -1, 0, 0, 0, 0, 0, -0.5, 1, 0,
+    0, 0, 0, 1, 0, 0, 0.5, 1, 0,
+  ], 3),
+);
+groupedSource.setAttribute(
+  "uv",
+  new THREE.Float32BufferAttribute([
+    0, 0, 0.5, 0, 0.25, 1,
+    0.5, 0, 1, 0, 0.75, 1,
+  ], 2),
+);
+groupedSource.addGroup(0, 3, 0);
+groupedSource.addGroup(3, 3, 1);
+const groupedMaterials = [
+  new THREE.MeshStandardMaterial({ color: 0xff0000, map: textureProbe }),
+  new THREE.MeshStandardMaterial({ color: 0x0000ff, map: textureProbe }),
+];
+const groupedModel = flattenModel(
+  new THREE.Mesh(groupedSource, groupedMaterials),
+  1,
+  2,
+);
+const groupedColor = groupedModel.getAttribute("color");
+if (
+  groupedModel.userData.map !== textureProbe ||
+  !groupedModel.getAttribute("uv") ||
+  groupedColor.getX(0) < 0.9 ||
+  groupedColor.getZ(0) > 0.1 ||
+  groupedColor.getZ(3) < 0.9 ||
+  groupedColor.getX(3) > 0.1
+) {
+  throw new Error("Model material colors or texture coordinates were lost.");
+}
+const semanticMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff });
+const semanticMesh = new THREE.Mesh(groupedSource, semanticMaterial);
+semanticMesh.name = "semantic-color-probe";
+const semanticModel = flattenModel(
+  semanticMesh,
+  1,
+  2,
+  { "semantic-color-probe": 0xb8944d },
+);
+const semanticColor = semanticModel.getAttribute("color");
+const expectedSemanticColor = new THREE.Color(0xb8944d);
+if (
+  Math.abs(semanticColor.getX(0) - expectedSemanticColor.r) > 0.001 ||
+  Math.abs(semanticColor.getY(0) - expectedSemanticColor.g) > 0.001 ||
+  Math.abs(semanticColor.getZ(0) - expectedSemanticColor.b) > 0.001
+) {
+  throw new Error("Uncolored models lost their semantic matte color.");
+}
+semanticModel.dispose();
+semanticMaterial.dispose();
+groupedModel.dispose();
+groupedSource.dispose();
+groupedMaterials.forEach((material) => material.dispose());
+textureProbe.dispose();
+for (const modelFile of modelFiles) {
+  const bytes = fs.readFileSync(
+    new URL(`../${modelFile}`, import.meta.url),
+  );
+  const buffer = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  );
+  const sourceModel = await modelLoader.parseAsync(buffer, "");
+  const geometry = flattenModel(sourceModel.scene, 0.1, 0.13);
+  const position = geometry.getAttribute("position");
+  const color = geometry.getAttribute("color");
+  const size = {
+    x: geometry.boundingBox.max.x - geometry.boundingBox.min.x,
+    y: geometry.boundingBox.max.y - geometry.boundingBox.min.y,
+    z: geometry.boundingBox.max.z - geometry.boundingBox.min.z,
+  };
+  if (
+    !geometry.isBufferGeometry ||
+    !geometry.getAttribute("normal") ||
+    !color ||
+    color.count !== position.count ||
+    position.count < 300 ||
+    size.x > 0.131 ||
+    size.y > 0.131 ||
+    size.z > 0.101
+  ) {
+    throw new Error(`Unusable choreography geometry: ${modelFile}`);
+  }
+  if (modelFile === "assets/models/human.glb") {
+    const authoredColors = new Set();
+    const rigHeight = size.z;
+    let shoulderReach = 0;
+    let leftLegVertices = 0;
+    let rightLegVertices = 0;
+    for (let index = 0; index < position.count; index += 1) {
+      authoredColors.add(
+        `${color.getX(index).toFixed(3)}:${color
+          .getY(index)
+          .toFixed(3)}:${color.getZ(index).toFixed(3)}`,
+      );
+      const x = position.getX(index);
+      const z = position.getZ(index);
+      if (z > rigHeight * 0.48 && z < rigHeight * 0.76) {
+        shoulderReach = Math.max(shoulderReach, Math.abs(x));
+      }
+      if (z < rigHeight * 0.42) {
+        if (x < 0) leftLegVertices += 1;
+        if (x > 0) rightLegVertices += 1;
+      }
+    }
+    if (
+      authoredColors.size < 4 ||
+      shoulderReach < rigHeight * 0.3 ||
+      leftLegVertices < 300 ||
+      rightLegVertices < 300
+    ) {
+      throw new Error(
+        "The human asset no longer matches its articulated rig.",
+      );
+    }
+  }
+  geometry.dispose();
 }
 const status = getChoreographyStatus();
 if (status.geminiEnabled !== false || status.model !== null) {

@@ -7,9 +7,30 @@
   const GENERIC_EVENT_ROUTE_LIMIT = 6;
   const GENERIC_EVENT_ROUTE_STEPS = 48;
   const GENERIC_EVENT_TUBE_SIDES = 6;
+  const HISTORICAL_BACKGROUND_LIMIT = 24;
+  const HISTORICAL_BACKGROUND_MODES = Object.freeze([
+    "planetary",
+    "emergence",
+    "network",
+    "movement",
+    "crisis",
+    "system",
+  ]);
+  const HISTORICAL_BACKGROUND_PRESENCE_LEVELS = Object.freeze([
+    0.16,
+    0.32,
+    0.52,
+    0.74,
+    1,
+  ]);
   const CHOREOGRAPHY_ACTOR_LIMIT = 18;
+  const CHOREOGRAPHY_MODEL_SCALE = 1.25;
   const CHOREOGRAPHY_GOLDEN_ANGLE =
     Math.PI * (3 - Math.sqrt(5));
+  const CHOREOGRAPHY_HUMAN_SCENES = new Set([
+    "population_emergence",
+    "population_flow",
+  ]);
   const CHOREOGRAPHY_SCENE_PROFILES = Object.freeze({
     planetary_fragments: Object.freeze({
       form: "fragment",
@@ -798,6 +819,250 @@
     );
   }
 
+  function prepareChoreographyHumanGeometry(geometry) {
+    const cachedRig = geometry.userData.choreographyHumanRig;
+    if (cachedRig) return cachedRig;
+
+    geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox;
+    const height = Math.max(
+      Number.EPSILON,
+      bounds.max.z - bounds.min.z,
+    );
+    const rig = Object.freeze({
+      height,
+      hipZ: bounds.min.z + height * 0.47,
+      kneeZ: bounds.min.z + height * 0.245,
+      ankleZ: bounds.min.z + height * 0.055,
+      shoulderZ: bounds.min.z + height * 0.69,
+      neckZ: bounds.min.z + height * 0.82,
+      legX: height * 0.055,
+      shoulderX: height * 0.09,
+      elbowX: height * 0.24,
+      jointBlend: height * 0.035,
+    });
+    const position = geometry.getAttribute("position");
+    const skinIndices = [];
+    const skinWeights = [];
+    const assign = (first, second = first, secondWeight = 0) => {
+      const blend = clampNumber(secondWeight, 0, 1);
+      skinIndices.push(first, second, 0, 0);
+      skinWeights.push(1 - blend, blend, 0, 0);
+    };
+
+    for (let index = 0; index < position.count; index += 1) {
+      const x = position.getX(index);
+      const z = position.getZ(index);
+      const absoluteX = Math.abs(x);
+      const left = x < 0;
+      const arm =
+        z > rig.hipZ * 0.96 &&
+        z < rig.neckZ &&
+        absoluteX > rig.shoulderX * 0.82;
+
+      if (arm) {
+        const upperArm = left ? 9 : 11;
+        const lowerArm = left ? 10 : 12;
+        if (absoluteX < rig.shoulderX + rig.jointBlend) {
+          const armWeight =
+            (
+              absoluteX -
+              (rig.shoulderX - rig.jointBlend)
+            ) /
+            (rig.jointBlend * 2);
+          assign(1, upperArm, armWeight);
+        } else {
+          const lowerWeight =
+            (
+              absoluteX -
+              (rig.elbowX - rig.jointBlend)
+            ) /
+            (rig.jointBlend * 2);
+          assign(upperArm, lowerArm, lowerWeight);
+        }
+      } else if (z < rig.hipZ) {
+        const upperLeg = left ? 3 : 6;
+        const lowerLeg = left ? 4 : 7;
+        const foot = left ? 5 : 8;
+        if (z > rig.hipZ - rig.jointBlend * 2) {
+          const legWeight =
+            (rig.hipZ - z) /
+            (rig.jointBlend * 2);
+          assign(0, upperLeg, legWeight);
+        } else if (z < rig.ankleZ + rig.jointBlend) {
+          const footWeight =
+            (
+              rig.ankleZ + rig.jointBlend - z
+            ) /
+            (rig.jointBlend * 2);
+          assign(lowerLeg, foot, footWeight);
+        } else {
+          const lowerWeight =
+            (
+              rig.kneeZ + rig.jointBlend - z
+            ) /
+            (rig.jointBlend * 2);
+          assign(upperLeg, lowerLeg, lowerWeight);
+        }
+      } else if (z > rig.neckZ - rig.jointBlend) {
+        const headWeight =
+          (
+            z - (rig.neckZ - rig.jointBlend)
+          ) /
+          (rig.jointBlend * 2);
+        assign(1, 2, headWeight);
+      } else {
+        const spineWeight =
+          (z - rig.hipZ) /
+          Math.max(Number.EPSILON, rig.shoulderZ - rig.hipZ);
+        assign(0, 1, spineWeight);
+      }
+    }
+
+    geometry.setAttribute(
+      "skinIndex",
+      new THREE.Uint16BufferAttribute(skinIndices, 4),
+    );
+    geometry.setAttribute(
+      "skinWeight",
+      new THREE.Float32BufferAttribute(skinWeights, 4),
+    );
+    geometry.userData.choreographyHumanRig = rig;
+    return rig;
+  }
+
+  function poseChoreographyHumanRig(model, cycle, strength) {
+    const humanRig = model.userData.choreographyHumanRig;
+    if (!humanRig) return;
+    const { bones, dimensions } = humanRig;
+    const gaitStrength = clampNumber(strength, 0, 1);
+    const angle = cycle * Math.PI * 2;
+    const gait = Math.sin(angle);
+    const lift = Math.abs(Math.cos(angle));
+
+    bones.pelvis.position.z =
+      dimensions.hipZ +
+      lift * dimensions.height * 0.008 * gaitStrength;
+    bones.pelvis.rotation.set(0, 0, gait * 0.025 * gaitStrength);
+    bones.spine.rotation.set(0, 0, -gait * 0.04 * gaitStrength);
+    bones.head.rotation.set(0, 0, gait * 0.018 * gaitStrength);
+
+    bones.leftUpperLeg.rotation.set(gait * 0.58 * gaitStrength, 0, 0);
+    bones.rightUpperLeg.rotation.set(-gait * 0.58 * gaitStrength, 0, 0);
+    bones.leftLowerLeg.rotation.set(
+      -Math.max(0, -gait) * 0.76 * gaitStrength,
+      0,
+      0,
+    );
+    bones.rightLowerLeg.rotation.set(
+      -Math.max(0, gait) * 0.76 * gaitStrength,
+      0,
+      0,
+    );
+    bones.leftFoot.rotation.set(
+      Math.max(0, -gait) * 0.22 * gaitStrength,
+      0,
+      0,
+    );
+    bones.rightFoot.rotation.set(
+      Math.max(0, gait) * 0.22 * gaitStrength,
+      0,
+      0,
+    );
+
+    bones.leftUpperArm.rotation.set(
+      -gait * 0.46 * gaitStrength,
+      -Math.PI * 0.5,
+      0,
+      "XYZ",
+    );
+    bones.rightUpperArm.rotation.set(
+      gait * 0.46 * gaitStrength,
+      Math.PI * 0.5,
+      0,
+      "XYZ",
+    );
+    bones.leftLowerArm.rotation.set(0, 0, 0);
+    bones.rightLowerArm.rotation.set(0, 0, 0);
+  }
+
+  function createChoreographyHumanRig(geometry, material) {
+    const dimensions = prepareChoreographyHumanGeometry(geometry);
+    const bone = (name) => {
+      const result = new THREE.Bone();
+      result.name = `choreography-human-${name}`;
+      return result;
+    };
+    const bones = {
+      pelvis: bone("pelvis"),
+      spine: bone("spine"),
+      head: bone("head"),
+      leftUpperLeg: bone("left-upper-leg"),
+      leftLowerLeg: bone("left-lower-leg"),
+      leftFoot: bone("left-foot"),
+      rightUpperLeg: bone("right-upper-leg"),
+      rightLowerLeg: bone("right-lower-leg"),
+      rightFoot: bone("right-foot"),
+      leftUpperArm: bone("left-upper-arm"),
+      leftLowerArm: bone("left-lower-arm"),
+      rightUpperArm: bone("right-upper-arm"),
+      rightLowerArm: bone("right-lower-arm"),
+    };
+
+    bones.pelvis.position.z = dimensions.hipZ;
+    bones.spine.position.z = dimensions.shoulderZ - dimensions.hipZ;
+    bones.head.position.z = dimensions.neckZ - dimensions.shoulderZ;
+    for (const side of [-1, 1]) {
+      const prefix = side < 0 ? "left" : "right";
+      const upperLeg = bones[`${prefix}UpperLeg`];
+      const lowerLeg = bones[`${prefix}LowerLeg`];
+      const foot = bones[`${prefix}Foot`];
+      upperLeg.position.x = side * dimensions.legX;
+      lowerLeg.position.z = dimensions.kneeZ - dimensions.hipZ;
+      foot.position.z = dimensions.ankleZ - dimensions.kneeZ;
+      upperLeg.add(lowerLeg);
+      lowerLeg.add(foot);
+      bones.pelvis.add(upperLeg);
+
+      const upperArm = bones[`${prefix}UpperArm`];
+      const lowerArm = bones[`${prefix}LowerArm`];
+      upperArm.position.x = side * dimensions.shoulderX;
+      lowerArm.position.x =
+        side * (dimensions.elbowX - dimensions.shoulderX);
+      upperArm.add(lowerArm);
+      bones.spine.add(upperArm);
+    }
+    bones.pelvis.add(bones.spine);
+    bones.spine.add(bones.head);
+
+    const orderedBones = [
+      bones.pelvis,
+      bones.spine,
+      bones.head,
+      bones.leftUpperLeg,
+      bones.leftLowerLeg,
+      bones.leftFoot,
+      bones.rightUpperLeg,
+      bones.rightLowerLeg,
+      bones.rightFoot,
+      bones.leftUpperArm,
+      bones.leftLowerArm,
+      bones.rightUpperArm,
+      bones.rightLowerArm,
+    ];
+    const model = new THREE.SkinnedMesh(geometry, material);
+    model.add(bones.pelvis);
+    model.bind(new THREE.Skeleton(orderedBones));
+    model.frustumCulled = false;
+    model.userData.choreographyBaseRotationZ = Math.PI * 0.5;
+    model.userData.choreographyHumanRig = {
+      bones,
+      dimensions,
+    };
+    poseChoreographyHumanRig(model, 0, 0);
+    return model;
+  }
+
   function positionUnitBeam(mesh, start, end) {
     const startPoint = new THREE.Vector3(...start);
     const endPoint = new THREE.Vector3(...end);
@@ -1035,6 +1300,7 @@
       );
       this.atmosphere.renderOrder = 10;
       this.globeStage.add(this.atmosphere);
+      this.createHistoricalBackground();
       this.createWarMissiles();
       this.createGenericEventOverlay();
 
@@ -1151,6 +1417,662 @@
         };
       });
       this.globeStage.add(this.warMissileGroup);
+    }
+
+    createHistoricalBackground() {
+      this.historicalBackgroundGroup = new THREE.Group();
+      this.historicalBackgroundGroup.visible = false;
+      this.historicalBackgroundAxis = new THREE.Vector3(0, 0, 1);
+      this.historicalBackgroundLimit = HISTORICAL_BACKGROUND_LIMIT;
+      this.historicalBackgroundActiveCount = 0;
+
+      this.historicalBackgroundMaterials = {};
+      for (
+        const [toneName, tone] of Object.entries(GENERIC_EVENT_TONES)
+      ) {
+        this.historicalBackgroundMaterials[toneName] =
+          HISTORICAL_BACKGROUND_PRESENCE_LEVELS.map((strength) => {
+            const core = new THREE.MeshPhongMaterial({
+              color: tone.core,
+              emissive: tone.halo,
+              emissiveIntensity: 0.12,
+              shininess: 52,
+              flatShading: true,
+              transparent: true,
+              opacity: strength * 0.34,
+              depthTest: true,
+              depthWrite: false,
+              side: THREE.DoubleSide,
+            });
+            const halo = new THREE.MeshBasicMaterial({
+              color: tone.halo,
+              transparent: true,
+              opacity: strength * 0.12,
+              depthTest: true,
+              depthWrite: false,
+              side: THREE.DoubleSide,
+            });
+            this.disposables.push(core, halo);
+            return { core, halo };
+          });
+      }
+
+      this.historicalBackgroundGeometries = {
+        sphere: new THREE.SphereGeometry(0.016, 12, 8),
+        largeSphere: new THREE.SphereGeometry(0.026, 16, 10),
+        octahedron: new THREE.OctahedronGeometry(0.019, 0),
+        ring: new THREE.TorusGeometry(0.031, 0.0038, 6, 28),
+        arc: new THREE.TorusGeometry(
+          0.032,
+          0.0042,
+          6,
+          12,
+          Math.PI * 0.38,
+        ),
+        bar: new THREE.BoxGeometry(0.052, 0.008, 0.009),
+        shortBar: new THREE.BoxGeometry(0.034, 0.007, 0.008),
+        plate: new THREE.BoxGeometry(0.054, 0.036, 0.007),
+        cone: new THREE.ConeGeometry(0.017, 0.052, 6),
+        pylon: new THREE.CylinderGeometry(
+          0.006,
+          0.009,
+          0.052,
+          6,
+        ),
+        globalRing: new THREE.TorusGeometry(
+          1.055,
+          0.0038,
+          6,
+          96,
+        ),
+        globalArc: new THREE.TorusGeometry(
+          1.055,
+          0.005,
+          6,
+          20,
+          Math.PI * 0.38,
+        ),
+        globalShell: new THREE.SphereGeometry(1.045, 40, 24),
+        globalBrace: new THREE.BoxGeometry(0.13, 0.009, 0.009),
+      };
+      this.disposables.push(
+        ...Object.values(this.historicalBackgroundGeometries),
+      );
+
+      this.historicalBackgroundAnchorTemplates = {};
+      this.historicalBackgroundGlobalTemplates = {};
+      for (const mode of HISTORICAL_BACKGROUND_MODES) {
+        this.historicalBackgroundAnchorTemplates[mode] =
+          this.createHistoricalBackgroundAnchorTemplate(mode);
+        this.historicalBackgroundGlobalTemplates[mode] =
+          this.createHistoricalBackgroundGlobalTemplate(mode);
+      }
+
+      this.historicalBackgroundCues = Array.from(
+        { length: HISTORICAL_BACKGROUND_LIMIT },
+        (_, index) => {
+          const group = new THREE.Group();
+          group.name = `historical-background-cue-${index}`;
+          group.visible = false;
+          const anchoredForms = {};
+          const globalForms = {};
+
+          for (const mode of HISTORICAL_BACKGROUND_MODES) {
+            anchoredForms[mode] = this.cloneHistoricalBackgroundForm(
+              this.historicalBackgroundAnchorTemplates[mode],
+            );
+            globalForms[mode] = this.cloneHistoricalBackgroundForm(
+              this.historicalBackgroundGlobalTemplates[mode],
+            );
+            group.add(
+              anchoredForms[mode].group,
+              globalForms[mode].group,
+            );
+          }
+
+          this.historicalBackgroundGroup.add(group);
+          return {
+            group,
+            anchoredForms,
+            globalForms,
+            activeForm: null,
+            eventId: null,
+            mode: null,
+            tone: null,
+            materialLevel: -1,
+            isGlobal: false,
+          };
+        },
+      );
+
+      this.globeStage.add(this.historicalBackgroundGroup);
+    }
+
+    createHistoricalBackgroundMesh(geometry, role, name) {
+      const material =
+        this.historicalBackgroundMaterials.neutral[
+          HISTORICAL_BACKGROUND_PRESENCE_LEVELS.length - 1
+        ][role];
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = name;
+      mesh.userData.backgroundMaterialRole = role;
+      mesh.renderOrder = 3;
+      return mesh;
+    }
+
+    createHistoricalBackgroundAnchorTemplate(mode) {
+      const geometry = this.historicalBackgroundGeometries;
+      const group = new THREE.Group();
+      group.name = `historical-background-anchor-${mode}`;
+      group.visible = false;
+      const mesh = (shape, role, name) =>
+        this.createHistoricalBackgroundMesh(
+          geometry[shape],
+          role,
+          name,
+        );
+
+      if (mode === "planetary") {
+        const plate = mesh("plate", "halo", "planetary-plate");
+        const shell = mesh(
+          "largeSphere",
+          "core",
+          "planetary-shell",
+        );
+        const ring = mesh("ring", "core", "planetary-ring");
+        plate.position.z = 0.004;
+        plate.rotation.z = 0.42;
+        shell.position.z = 0.016;
+        shell.scale.set(1, 1, 0.48);
+        ring.position.z = 0.017;
+        group.add(plate, shell, ring);
+      } else if (mode === "emergence") {
+        const core = mesh(
+          "largeSphere",
+          "core",
+          "emergence-core",
+        );
+        const rotor = new THREE.Group();
+        rotor.name = "emergence-rotor";
+        core.position.z = 0.018;
+        core.scale.setScalar(0.72);
+        const cellPositions = [
+          [0.031, 0.004],
+          [-0.022, 0.024],
+          [-0.018, -0.027],
+        ];
+        for (let index = 0; index < cellPositions.length; index += 1) {
+          const cell = mesh(
+            "sphere",
+            index === 0 ? "core" : "halo",
+            `emergence-cell-${index}`,
+          );
+          cell.position.set(
+            cellPositions[index][0],
+            cellPositions[index][1],
+            0.013,
+          );
+          cell.scale.setScalar(index === 0 ? 0.88 : 0.7);
+          rotor.add(cell);
+        }
+        group.add(core, rotor);
+      } else if (mode === "network") {
+        const hub = mesh("octahedron", "core", "network-hub");
+        const horizontal = mesh("bar", "halo", "network-link-a");
+        const diagonal = mesh("bar", "halo", "network-link-b");
+        hub.position.z = 0.021;
+        horizontal.position.z = 0.012;
+        diagonal.position.z = 0.012;
+        diagonal.rotation.z = Math.PI / 3;
+        group.add(hub, horizontal, diagonal);
+        for (const [index, x] of [-0.036, 0.036].entries()) {
+          const node = mesh(
+            "sphere",
+            "core",
+            `network-node-${index}`,
+          );
+          node.position.set(x, 0, 0.016);
+          node.scale.setScalar(0.62);
+          group.add(node);
+        }
+      } else if (mode === "movement") {
+        const trail = mesh("bar", "halo", "movement-trail");
+        const carrier = mesh("cone", "core", "movement-carrier");
+        trail.position.set(-0.011, 0, 0.012);
+        trail.scale.x = 0.78;
+        carrier.position.set(0.021, 0, 0.019);
+        carrier.rotation.z = -Math.PI / 2;
+        carrier.scale.set(0.72, 0.76, 0.72);
+        group.add(trail, carrier);
+      } else if (mode === "crisis") {
+        const core = mesh(
+          "largeSphere",
+          "halo",
+          "crisis-core",
+        );
+        core.position.z = 0.012;
+        core.scale.set(0.56, 0.56, 0.32);
+        group.add(core);
+        for (let index = 0; index < 4; index += 1) {
+          const segment = mesh(
+            "arc",
+            "core",
+            `crisis-segment-${index}`,
+          );
+          segment.position.z = 0.015;
+          segment.rotation.z = index * Math.PI * 0.5 + 0.1;
+          group.add(segment);
+        }
+      } else {
+        const pylon = mesh("pylon", "core", "system-pylon");
+        pylon.position.z = 0.027;
+        pylon.rotation.x = Math.PI / 2;
+        group.add(pylon);
+        for (let index = 0; index < 4; index += 1) {
+          const beam = mesh(
+            "shortBar",
+            "halo",
+            `system-frame-${index}`,
+          );
+          const vertical = index > 1;
+          beam.position.set(
+            vertical ? (index === 2 ? -0.022 : 0.022) : 0,
+            vertical ? 0 : (index === 0 ? -0.022 : 0.022),
+            0.011,
+          );
+          beam.rotation.z = vertical ? Math.PI / 2 : 0;
+          group.add(beam);
+        }
+      }
+
+      return group;
+    }
+
+    createHistoricalBackgroundGlobalTemplate(mode) {
+      const geometry = this.historicalBackgroundGeometries;
+      const group = new THREE.Group();
+      group.name = `historical-background-global-${mode}`;
+      group.visible = false;
+      const mesh = (shape, role, name) =>
+        this.createHistoricalBackgroundMesh(
+          geometry[shape],
+          role,
+          name,
+        );
+      const ring = mesh("globalRing", "halo", "global-ring");
+      group.add(ring);
+
+      if (mode === "planetary") {
+        const shell = mesh(
+          "globalShell",
+          "halo",
+          "global-planetary-shell",
+        );
+        const equator = mesh(
+          "globalRing",
+          "core",
+          "global-planetary-equator",
+        );
+        equator.rotation.x = 0.78;
+        group.add(shell, equator);
+      } else if (mode === "emergence") {
+        const rotor = new THREE.Group();
+        rotor.name = "global-emergence-rotor";
+        for (let index = 0; index < 4; index += 1) {
+          const angle = index * Math.PI * 0.5 + 0.22;
+          const cell = mesh(
+            "sphere",
+            "core",
+            `global-emergence-cell-${index}`,
+          );
+          cell.position.set(
+            Math.cos(angle) * 1.055,
+            Math.sin(angle) * 1.055,
+            0,
+          );
+          cell.scale.setScalar(index % 2 ? 0.7 : 0.9);
+          rotor.add(cell);
+        }
+        group.add(rotor);
+      } else if (mode === "network") {
+        const crossRing = mesh(
+          "globalRing",
+          "core",
+          "global-network-cross-ring",
+        );
+        const tiltRing = mesh(
+          "globalRing",
+          "halo",
+          "global-network-tilt-ring",
+        );
+        crossRing.rotation.x = Math.PI / 2;
+        tiltRing.rotation.y = Math.PI / 3;
+        group.add(crossRing, tiltRing);
+      } else if (mode === "movement") {
+        const carrier = mesh(
+          "cone",
+          "core",
+          "global-movement-carrier",
+        );
+        carrier.scale.setScalar(0.9);
+        group.add(carrier);
+      } else if (mode === "crisis") {
+        for (let index = 0; index < 4; index += 1) {
+          const segment = mesh(
+            "globalArc",
+            "core",
+            `global-crisis-segment-${index}`,
+          );
+          segment.rotation.z = index * Math.PI * 0.5 + 0.1;
+          group.add(segment);
+        }
+      } else {
+        for (let index = 0; index < 4; index += 1) {
+          const brace = mesh(
+            "globalBrace",
+            "core",
+            `global-system-brace-${index}`,
+          );
+          const angle = index * Math.PI * 0.5;
+          brace.position.set(
+            Math.cos(angle) * 1.055,
+            Math.sin(angle) * 1.055,
+            0,
+          );
+          brace.rotation.z = angle + Math.PI * 0.5;
+          group.add(brace);
+        }
+      }
+
+      return group;
+    }
+
+    cloneHistoricalBackgroundForm(template) {
+      const group = template.clone(true);
+      const parts = {};
+      group.visible = false;
+      group.traverse((object) => {
+        if (object.name) parts[object.name] = object;
+      });
+      return { group, parts };
+    }
+
+    getHistoricalBackgroundMode(event) {
+      if (event?.kind === "impact" || event?.kind === "war") {
+        return "crisis";
+      }
+      return HISTORICAL_BACKGROUND_MODES.includes(event?.mode)
+        ? event.mode
+        : "system";
+    }
+
+    getHistoricalBackgroundAnchor(event) {
+      const coordinate = (value) => (
+        Array.isArray(value) &&
+        Number.isFinite(value[0]) &&
+        Number.isFinite(value[1])
+          ? value
+          : null
+      );
+
+      if (
+        event?.kind === "impact" &&
+        Number.isFinite(event.longitude) &&
+        Number.isFinite(event.latitude)
+      ) {
+        return [event.longitude, event.latitude];
+      }
+      if (event?.kind === "war") {
+        return coordinate(event.theaters?.[0]);
+      }
+      return coordinate(event?.focus) || coordinate(event?.sites?.[0]);
+    }
+
+    setHistoricalBackgroundFormMaterials(
+      cue,
+      form,
+      toneName,
+      level,
+    ) {
+      if (
+        cue.activeForm === form &&
+        cue.tone === toneName &&
+        cue.materialLevel === level
+      ) {
+        return;
+      }
+      const materials =
+        this.historicalBackgroundMaterials[toneName][level];
+      form.group.traverse((object) => {
+        const role = object.userData?.backgroundMaterialRole;
+        if (role && object.isMesh) object.material = materials[role];
+      });
+      cue.tone = toneName;
+      cue.materialLevel = level;
+    }
+
+    updateHistoricalBackgroundAnchoredForm(
+      cue,
+      event,
+      form,
+      phase,
+      presence,
+    ) {
+      const easedPhase = smootherstepNumber(0, 1, phase);
+      const reveal = 0.76 +
+        smootherstepNumber(0, 0.5, presence) * 0.24;
+      const scale = this.eventScreenScale * reveal;
+      const turn =
+        (choreographyUnit(event.id, 0, 61) - 0.5) * Math.PI * 2;
+      form.group.position.set(0, 0, 0);
+      form.group.rotation.set(0, 0, 0);
+      form.group.scale.setScalar(scale);
+
+      if (cue.mode === "planetary") {
+        form.group.rotation.z = turn + easedPhase * 0.55;
+        const shell = form.parts["planetary-shell"];
+        const expansion = 0.82 + easedPhase * 0.18;
+        shell.scale.set(expansion, expansion, expansion * 0.48);
+        form.parts["planetary-ring"].scale.setScalar(
+          0.86 + easedPhase * 0.14,
+        );
+      } else if (cue.mode === "emergence") {
+        form.group.rotation.z = turn * 0.16;
+        form.parts["emergence-rotor"].rotation.z =
+          turn + easedPhase * 1.45;
+        form.parts["emergence-core"].scale.setScalar(
+          0.62 + easedPhase * 0.1,
+        );
+      } else if (cue.mode === "network") {
+        form.group.rotation.z =
+          turn * 0.22 + Math.sin(easedPhase * Math.PI) * 0.14;
+        form.parts["network-link-b"].rotation.z =
+          Math.PI / 3 + easedPhase * 0.12;
+      } else if (cue.mode === "movement") {
+        form.group.rotation.z = turn;
+        const travel = (easedPhase - 0.5) * 0.026;
+        form.parts["movement-carrier"].position.x = 0.021 + travel;
+        form.parts["movement-trail"].position.x =
+          -0.011 + travel * 0.34;
+        form.parts["movement-trail"].scale.x =
+          0.62 + easedPhase * 0.2;
+      } else if (cue.mode === "crisis") {
+        const contraction =
+          1 - smootherstepNumber(0.15, 0.88, easedPhase) * 0.16;
+        form.group.rotation.z = turn + easedPhase * 0.18;
+        form.group.scale.setScalar(scale * contraction);
+        for (let index = 0; index < 4; index += 1) {
+          form.parts[`crisis-segment-${index}`].rotation.z =
+            index * Math.PI * 0.5 + 0.1 + easedPhase * 0.08;
+        }
+      } else {
+        form.group.rotation.z = turn * 0.14;
+        const assembly = 0.62 + easedPhase * 0.38;
+        const pylon = form.parts["system-pylon"];
+        pylon.scale.y = assembly;
+        pylon.position.z = 0.018 + easedPhase * 0.009;
+        for (let index = 0; index < 4; index += 1) {
+          form.parts[`system-frame-${index}`].scale.x = assembly;
+        }
+      }
+    }
+
+    updateHistoricalBackgroundGlobalForm(cue, event, form, phase) {
+      const easedPhase = smootherstepNumber(0, 1, phase);
+      form.group.position.set(0, 0, 0);
+      form.group.rotation.set(0, 0, 0);
+      form.group.scale.setScalar(1);
+
+      if (cue.mode === "planetary") {
+        const breath =
+          1 + Math.sin(easedPhase * Math.PI) * 0.006;
+        form.parts["global-planetary-shell"].scale.setScalar(breath);
+        form.parts["global-planetary-equator"].rotation.set(
+          0.78,
+          0,
+          easedPhase * 0.18,
+        );
+      } else if (cue.mode === "emergence") {
+        form.parts["global-emergence-rotor"].rotation.z =
+          easedPhase * 0.55;
+      } else if (cue.mode === "network") {
+        form.group.rotation.z = easedPhase * 0.1;
+        form.parts["global-network-cross-ring"].rotation.x =
+          Math.PI / 2;
+        form.parts["global-network-tilt-ring"].rotation.y =
+          Math.PI / 3 + Math.sin(easedPhase * Math.PI) * 0.12;
+      } else if (cue.mode === "movement") {
+        const carrier = form.parts["global-movement-carrier"];
+        const angle = easedPhase * Math.PI * 2;
+        carrier.position.set(
+          Math.cos(angle) * 1.055,
+          Math.sin(angle) * 1.055,
+          0,
+        );
+        carrier.rotation.set(0, 0, angle);
+      } else if (cue.mode === "crisis") {
+        form.group.scale.setScalar(
+          1.008 -
+            smootherstepNumber(0.12, 0.9, easedPhase) * 0.012,
+        );
+        form.group.rotation.z = easedPhase * 0.12;
+      } else {
+        const assembly = 0.58 + easedPhase * 0.42;
+        form.group.rotation.z = easedPhase * 0.07;
+        for (let index = 0; index < 4; index += 1) {
+          form.parts[`global-system-brace-${index}`].scale.x =
+            assembly;
+        }
+      }
+    }
+
+    updateHistoricalBackgroundCue(cue, event, anchor) {
+      const mode = this.getHistoricalBackgroundMode(event);
+      const isGlobal = !anchor && Boolean(event.global);
+      if (!anchor && !isGlobal) return false;
+
+      if (cue.activeForm) cue.activeForm.group.visible = false;
+      const form = isGlobal
+        ? cue.globalForms[mode]
+        : cue.anchoredForms[mode];
+      const presence = clampNumber(Number(event.presence) || 0, 0, 1);
+      const suppliedPhase =
+        event.phase ?? event.shockPhase ?? event.yearPhase ?? 0;
+      const phase = clampNumber(Number(suppliedPhase) || 0, 0, 1);
+      const toneName = this.historicalBackgroundMaterials[event.tone]
+        ? event.tone
+        : "neutral";
+      const materialLevel = Math.min(
+        HISTORICAL_BACKGROUND_PRESENCE_LEVELS.length - 1,
+        Math.floor(
+          presence * HISTORICAL_BACKGROUND_PRESENCE_LEVELS.length,
+        ),
+      );
+
+      cue.group.visible = true;
+      cue.group.scale.setScalar(1);
+      cue.mode = mode;
+      cue.isGlobal = isGlobal;
+      cue.eventId = event.id || null;
+      form.group.visible = true;
+      this.setHistoricalBackgroundFormMaterials(
+        cue,
+        form,
+        toneName,
+        materialLevel,
+      );
+      cue.activeForm = form;
+
+      if (isGlobal) {
+        cue.group.position.set(0, 0, 0);
+        cue.group.rotation.set(
+          (choreographyUnit(event.id, 0, 71) - 0.5) * 1.1,
+          choreographyUnit(event.id, 0, 72) * Math.PI * 2,
+          choreographyUnit(event.id, 0, 73) * Math.PI * 2,
+          "YXZ",
+        );
+        this.updateHistoricalBackgroundGlobalForm(
+          cue,
+          event,
+          form,
+          phase,
+        );
+      } else {
+        const normal = geographicVector(anchor[0], anchor[1]);
+        cue.group.position.copy(normal).multiplyScalar(1.026);
+        cue.group.quaternion.setFromUnitVectors(
+          this.historicalBackgroundAxis,
+          normal,
+        );
+        this.updateHistoricalBackgroundAnchoredForm(
+          cue,
+          event,
+          form,
+          phase,
+          presence,
+        );
+      }
+
+      return true;
+    }
+
+    updateHistoricalBackground(events) {
+      const activeEvents = Array.isArray(events) ? events : [];
+      let cueIndex = 0;
+
+      for (const event of activeEvents) {
+        if (
+          cueIndex >= HISTORICAL_BACKGROUND_LIMIT ||
+          !event ||
+          (Number(event.presence) || 0) <= 0.001
+        ) {
+          continue;
+        }
+        const anchor = this.getHistoricalBackgroundAnchor(event);
+        if (
+          this.updateHistoricalBackgroundCue(
+            this.historicalBackgroundCues[cueIndex],
+            event,
+            anchor,
+          )
+        ) {
+          cueIndex += 1;
+        }
+      }
+
+      for (
+        let index = cueIndex;
+        index < HISTORICAL_BACKGROUND_LIMIT;
+        index += 1
+      ) {
+        const cue = this.historicalBackgroundCues[index];
+        cue.group.visible = false;
+        if (cue.activeForm) cue.activeForm.group.visible = false;
+        cue.activeForm = null;
+        cue.eventId = null;
+      }
+      this.historicalBackgroundActiveCount = cueIndex;
+      this.historicalBackgroundGroup.visible = cueIndex > 0;
     }
 
     createGenericEventOverlay() {
@@ -1589,6 +2511,29 @@
       this.choreographyActorGroup = new THREE.Group();
       this.choreographyActorGroup.visible = false;
       this.genericEventGroup.add(this.choreographyActorGroup);
+      const preloadedModels = window.WORLD_MODEL_LIBRARY || {};
+      const choreographyModelEntries = Object.keys(
+        CHOREOGRAPHY_SCENE_PROFILES,
+      ).flatMap((scene) => (
+        preloadedModels[scene]?.isBufferGeometry
+          ? [[scene, preloadedModels[scene]]]
+          : []
+      ));
+      this.choreographyModelGeometries = Object.fromEntries(
+        choreographyModelEntries,
+      );
+      this.disposables.push(
+        ...new Set(
+          choreographyModelEntries.map(([, geometry]) => geometry),
+        ),
+      );
+      this.loadedTextures.push(
+        ...new Set(
+          choreographyModelEntries
+            .map(([, geometry]) => geometry.userData.map)
+            .filter((texture) => texture?.isTexture),
+        ),
+      );
 
       const choreographyCoreGeometry = new THREE.SphereGeometry(
         0.025,
@@ -1641,6 +2586,7 @@
         choreographyBlockGeometry,
       );
 
+      this.choreographySkeletons = [];
       this.choreographyActors = Array.from(
         { length: CHOREOGRAPHY_ACTOR_LIMIT },
         (_, actorIndex) => {
@@ -1656,7 +2602,17 @@
             GENERIC_EVENT_TONES.neutral.halo,
             0.12,
           );
-          haloMaterial.shininess = 28;
+          for (const material of [
+            solidMaterial,
+            coreMaterial,
+            haloMaterial,
+          ]) {
+            material.emissiveIntensity = 0.02;
+            material.specular.setHex(0x252a2d);
+            material.shininess = 6;
+            material.depthWrite = true;
+            material.vertexColors = true;
+          }
 
           const group = new THREE.Group();
           group.visible = false;
@@ -1719,6 +2675,36 @@
             );
             return satellite;
           });
+          const humanGeometry =
+            this.choreographyModelGeometries.population_flow ||
+            this.choreographyModelGeometries.population_emergence;
+          const humanModel = humanGeometry
+            ? createChoreographyHumanRig(
+                humanGeometry,
+                solidMaterial,
+              )
+            : null;
+          if (humanModel) {
+            this.choreographySkeletons.push(humanModel.skeleton);
+          }
+          const models = Object.fromEntries(
+            choreographyModelEntries.map(([scene, geometry]) => {
+              const model =
+                CHOREOGRAPHY_HUMAN_SCENES.has(scene) && humanModel
+                  ? humanModel
+                  : new THREE.Mesh(
+                      geometry,
+                      scene === "orbital_system"
+                        ? coreMaterial
+                        : scene === "cell_colony"
+                          ? haloMaterial
+                          : solidMaterial,
+                    );
+              model.name = `choreography-model-${scene}`;
+              model.position.z = 0.006;
+              return [scene, model];
+            }),
+          );
 
           const parts = {
             core,
@@ -1730,6 +2716,7 @@
             carrier,
             blocks,
             satellites,
+            models,
           };
           group.add(
             core,
@@ -1741,6 +2728,7 @@
             carrier,
             ...blocks,
             ...satellites,
+            ...new Set(Object.values(models)),
           );
           for (const object of group.children) {
             object.visible = false;
@@ -1761,6 +2749,7 @@
             coreMaterial,
             haloMaterial,
             active: false,
+            hasDetailedModel: false,
             placement: "global",
             form: "cell",
             normal: new THREE.Vector3(0, 0, 1),
@@ -2300,8 +3289,9 @@
       this.configureChoreographyActors(event);
     }
 
-    configureChoreographyActorForm(actor, form) {
+    configureChoreographyActorForm(actor, form, scene) {
       const { parts } = actor;
+      actor.hasDetailedModel = false;
       for (const object of actor.group.children) {
         object.visible = false;
       }
@@ -2342,6 +3332,42 @@
           0.016,
         );
         satellite.scale.setScalar(0.58);
+      }
+      for (const model of Object.values(parts.models)) {
+        model.position.set(0, 0, 0.006);
+        model.rotation.set(
+          0,
+          0,
+          model.userData.choreographyBaseRotationZ || 0,
+        );
+        model.scale.setScalar(1);
+        poseChoreographyHumanRig(model, 0, 0);
+      }
+
+      const detailedModel = parts.models[scene];
+      for (const material of [
+        actor.solidMaterial,
+        actor.coreMaterial,
+        actor.haloMaterial,
+      ]) {
+        const nextMap =
+          detailedModel?.material === material
+            ? detailedModel.geometry.userData.map || null
+            : null;
+        if (material.map !== nextMap) {
+          material.map = nextMap;
+          material.needsUpdate = true;
+        }
+      }
+      if (detailedModel) {
+        actor.hasDetailedModel = true;
+        detailedModel.visible = true;
+        if (scene === "cell_colony") {
+          parts.core.visible = true;
+          parts.core.position.z = 0.052;
+          parts.core.scale.setScalar(0.88);
+        }
+        return;
       }
 
       if (form === "fragment") {
@@ -2448,6 +3474,7 @@
       this.choreographyActorGroup.visible = false;
       for (const actor of this.choreographyActors) {
         actor.active = false;
+        actor.hasDetailedModel = false;
         actor.group.visible = false;
         actor.routeEntry = null;
       }
@@ -2470,10 +3497,12 @@
           CHOREOGRAPHY_ACTOR_LIMIT,
         ),
       );
-      this.choreographyActorCount =
+      this.choreographyActorCount = Math.min(
+        requestedDensity,
         this.choreographyForcedDisplacement
-          ? Math.min(10, requestedDensity)
-          : requestedDensity;
+          ? 10
+          : CHOREOGRAPHY_ACTOR_LIMIT,
+      );
       const tone =
         GENERIC_EVENT_TONES[event?.tone] ||
         GENERIC_EVENT_TONES.neutral;
@@ -2501,7 +3530,11 @@
         setEventVolumeColor(actor.solidMaterial, solidColor);
         setEventVolumeColor(actor.coreMaterial, coreColor);
         setEventVolumeColor(actor.haloMaterial, solidColor);
-        this.configureChoreographyActorForm(actor, actor.form);
+        this.configureChoreographyActorForm(
+          actor,
+          actor.form,
+          choreography.scene,
+        );
         actor.yaw =
           (choreographyUnit(event.id, index, 1) - 0.5) *
           Math.PI * 1.6;
@@ -2532,8 +3565,9 @@
               this.choreographyActorCount - routeIndex
             ) / activeRoutes.length,
           );
-          const target = 0.08 + 0.84 *
-            ((lane + 1) / (laneCount + 1));
+          const target = laneCount > 1
+            ? 0.08 + 0.84 * (lane / (laneCount - 1))
+            : 0.5;
           actor.routeEntry = routeEntry;
           if (choreography.motion === "meet") {
             actor.routeStart = index % 2 ? 0.96 : 0.04;
@@ -2558,13 +3592,9 @@
         } else if (placement === "site") {
           const site = sites[index % sites.length];
           const cohort = Math.floor(index / sites.length);
-          const cohortCount = Math.max(
-            1,
-            Math.ceil(this.choreographyActorCount / sites.length),
-          );
-          const radius =
-            1.8 + 7.2 *
-            Math.sqrt((cohort + 1) / (cohortCount + 1));
+          const radius = cohort === 0
+            ? 0
+            : Math.min(12, 2.5 + 3 * Math.sqrt(cohort));
           const angle =
             cohort * CHOREOGRAPHY_GOLDEN_ANGLE +
             (index % sites.length) * 0.7 +
@@ -3301,6 +4331,116 @@
       }
     }
 
+    updateChoreographyModelMotion(actor, scene, actorPhase) {
+      const model = actor.parts.models[scene];
+      if (!model?.visible) return;
+
+      const motionEnabled = this.earthUniforms.uMotion.value > 0.5;
+      const weight = this.choreographyForcedDisplacement
+        ? 0.35
+        : this.choreographySensitive
+          ? 0.65
+          : 1;
+      const side = actor.index % 2 ? -1 : 1;
+      const envelope = motionEnabled
+        ? Math.sin(Math.PI * actorPhase) * weight
+        : 0;
+      const remaining = motionEnabled
+        ? (1 - actorPhase) * weight
+        : 0;
+      const routeDistance = Math.abs(
+        actor.routeEnd - actor.routeStart,
+      );
+      const strideCycles = actor.placement === "route"
+        ? 1 + Math.round(routeDistance * 6)
+        : 1;
+      const stride =
+        (strideCycles * actorPhase + actor.index * 0.5) *
+        Math.PI * 2;
+
+      model.position.set(0, 0, 0.006);
+      model.rotation.set(
+        0,
+        0,
+        model.userData.choreographyBaseRotationZ || 0,
+      );
+      model.scale.setScalar(1);
+
+      if (CHOREOGRAPHY_HUMAN_SCENES.has(scene)) {
+        if (
+          actor.placement === "route" &&
+          actor.routeEnd < actor.routeStart
+        ) {
+          model.rotation.z += Math.PI;
+        }
+        poseChoreographyHumanRig(
+          model,
+          stride / (Math.PI * 2),
+          envelope * (actor.placement === "route" ? 1 : 0),
+        );
+        return;
+      }
+
+      if (
+        scene === "system_contraction" ||
+        scene === "settlement_damage"
+      ) {
+        const collapsePhase = motionEnabled ? actorPhase : 1;
+        const collapse =
+          smootherstepNumber(0.35, 0.9, collapsePhase) * weight;
+        model.position.z -= 0.006 * collapse;
+        model.rotation.y = scene === "settlement_damage"
+          ? side * 0.06 * collapse
+          : 0;
+        if (!motionEnabled) return;
+      } else if (!motionEnabled) {
+        return;
+      }
+
+      if (
+        scene === "planetary_fragments" ||
+        scene === "tectonic_assembly"
+      ) {
+        model.position.z += 0.008 * remaining;
+        model.rotation.y = side * 0.08 * remaining;
+      } else if (scene === "ocean_spread") {
+        model.position.z += 0.006 * envelope;
+        model.rotation.y = side * 0.06 * envelope;
+      } else if (scene === "ice_advance") {
+        model.position.x -= side * 0.012 * remaining;
+      } else if (scene === "climate_shift") {
+        model.position.x -= side * 0.018 * remaining;
+      } else if (
+        scene === "cell_colony" ||
+        scene === "epidemic_response"
+      ) {
+        model.scale.setScalar(1 + 0.07 * envelope);
+      } else if (
+        scene === "exchange_network" ||
+        scene === "knowledge_diffusion"
+      ) {
+        const direction = Math.sign(
+          actor.routeEnd - actor.routeStart,
+        ) || 1;
+        model.rotation.y = direction * 0.04 * envelope;
+      } else if (scene === "maritime_exchange") {
+        const swell = Math.sin(stride * 0.5);
+        model.position.z +=
+          0.004 * (0.5 + 0.5 * swell) * envelope;
+        model.rotation.x = 0.05 * swell * envelope;
+      } else if (
+        scene === "biosphere_growth" ||
+        scene === "material_culture" ||
+        scene === "settlement_growth" ||
+        scene === "agricultural_spread" ||
+        scene === "industrial_rise" ||
+        scene === "institutional_assembly"
+      ) {
+        model.position.z -= 0.014 * remaining;
+        model.rotation.y = side * 0.06 * remaining;
+      }
+    }
+
     updateChoreographyActors(event, phase, presence) {
       const choreography = event?.choreography;
       if (
@@ -3337,6 +4477,7 @@
           : 1;
       const actorBaseScale =
         scale * screenScale * sensitivityScale;
+      const motionEnabled = this.earthUniforms.uMotion.value > 0.5;
       this.choreographyActorGroup.visible = true;
 
       for (
@@ -3382,7 +4523,9 @@
             actor.turn * (1 - actorPhase) * 0.18,
           );
         } else if (actor.placement === "orbit") {
-          const angle = actor.orbitAngle;
+          const angle =
+            actor.orbitAngle +
+            (motionEnabled ? Math.PI * 2 * actorPhase : 0);
           const orbitRadius =
             1.08 + elevation +
             (
@@ -3486,10 +4629,31 @@
         if (actor.form === "damage") {
           scaleZ *= 1 - actorPhase * 0.46;
         }
+        if (actor.hasDetailedModel) {
+          const uniformScale = Math.cbrt(scaleX * scaleY * scaleZ);
+          scaleX = uniformScale;
+          scaleY = uniformScale;
+          scaleZ = uniformScale;
+        }
+        const semanticScale = actor.hasDetailedModel
+          ? CHOREOGRAPHY_MODEL_SCALE * (
+            index === 0
+              ? 1.3
+              : index < 3
+                ? 0.84
+                : 0.62 +
+                  choreographyUnit(event.id, index, 9) * 0.12
+          )
+          : 1;
         actor.group.scale.set(
-          actorBaseScale * scaleX,
-          actorBaseScale * scaleY,
-          actorBaseScale * scaleZ,
+          actorBaseScale * semanticScale * scaleX,
+          actorBaseScale * semanticScale * scaleY,
+          actorBaseScale * semanticScale * scaleZ,
+        );
+        this.updateChoreographyModelMotion(
+          actor,
+          choreography.scene,
+          actorPhase,
         );
 
         actor.parts.fragment.rotation.set(
@@ -3576,9 +4740,9 @@
           presence *
           smootherstepNumber(0, 0.2, actorPhase) *
           sensitivityOpacity;
-        actor.solidMaterial.opacity = actorOpacity * 0.78;
-        actor.coreMaterial.opacity = actorOpacity * 0.92;
-        actor.haloMaterial.opacity = actorOpacity * 0.38;
+        actor.solidMaterial.opacity = actorOpacity;
+        actor.coreMaterial.opacity = actorOpacity;
+        actor.haloMaterial.opacity = actorOpacity;
       }
     }
 
@@ -3810,6 +4974,9 @@
       );
       this.warMissileGroup.rotation.copy(this.earth.rotation);
       this.genericEventGroup.rotation.copy(this.earth.rotation);
+      this.historicalBackgroundGroup.rotation.copy(
+        this.earth.rotation,
+      );
 
       this.earthUniforms.uProgress.value = frame.progress;
       this.earthUniforms.uMotion.value = frame.motion;
@@ -3820,6 +4987,7 @@
         1,
         1.65,
       );
+      this.updateHistoricalBackground(frame.historicalEvents);
       this.updateHistoricalEvent(frame.historicalEvent);
 
       this.renderer.render(this.scene, this.camera);
@@ -3834,6 +5002,9 @@
         "webglcontextrestored",
         this.onContextRestored,
       );
+      this.choreographySkeletons.forEach((skeleton) => {
+        skeleton.dispose();
+      });
       this.disposables.forEach((resource) => resource.dispose());
       this.loadedTextures.forEach((texture) => texture.dispose());
       this.renderer.dispose();

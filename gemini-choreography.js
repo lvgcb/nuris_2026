@@ -1,7 +1,7 @@
 import {
   fallbackChoreographyForEvent,
   sanitizeChoreography,
-} from "./choreography-schema.js?v=20260720-14";
+} from "./choreography-schema.js?v=20260721-18";
 
 const choreographyCache = new Map();
 const requestStates = new Map();

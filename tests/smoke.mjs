@@ -5,12 +5,17 @@ class MockElement {
   constructor() {
     this.value = "0";
     this.textContent = "";
+    this.children = [];
     this.attributes = new Map();
     this.listeners = new Map();
     this.style = { setProperty() {} };
     this.classList = { toggle() {} };
     this.dataset = {};
     this.tagName = "BUTTON";
+    this.hidden = false;
+    this.id = "";
+    this.className = "";
+    this.animationCalls = [];
   }
 
   addEventListener(type, listener) {
@@ -19,6 +24,40 @@ class MockElement {
 
   setAttribute(name, value) {
     this.attributes.set(name, value);
+  }
+
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+
+  append(...children) {
+    this.children.push(...children);
+  }
+
+  replaceChildren(...children) {
+    this.children = [...children];
+  }
+
+  focus() {}
+
+  scrollIntoView() {}
+
+  animate(keyframes, options) {
+    const animation = {
+      canceled: false,
+      cancel() {
+        this.canceled = true;
+      },
+      set onfinish(callback) {
+        this.finishCallback = callback;
+        callback();
+      },
+      get onfinish() {
+        return this.finishCallback;
+      },
+    };
+    this.animationCalls.push({ keyframes, options, animation });
+    return animation;
   }
 
   getBoundingClientRect() {
@@ -65,19 +104,44 @@ const elements = new Map(
     "#time-scrubber",
     "#time-value",
     "#era-value",
+    "#active-event",
+    "#active-event-title",
+    "#active-event-meta",
     "#history-status",
+    "#event-search",
+    "#event-search-input",
+    "#event-search-results",
+    "#event-search-clear",
+    "#event-panel",
+    "#event-panel-close",
+    "#event-panel-time",
+    "#event-panel-title",
+    "#event-panel-summary",
+    "#event-panel-scope",
+    "#event-panel-type",
+    "#event-panel-map",
   ].map((selector) => [selector, new MockElement()]),
 );
 
 elements.get("#world-canvas").tagName = "CANVAS";
 elements.get("#time-scrubber").tagName = "INPUT";
 elements.get("#time-scrubber").max = "10000";
+elements.get("#event-search-input").tagName = "INPUT";
+elements.get("#event-search-input").value = "";
+elements.get("#event-panel").tagName = "ASIDE";
+elements.get("#event-panel").hidden = true;
+elements.get("#active-event").hidden = true;
+elements.get("#event-search-results").hidden = true;
+elements.get("#event-search-clear").hidden = true;
 
 let frameCallback;
 const windowListeners = new Map();
+let mediaQueryChange;
 const mediaQuery = {
   matches: false,
-  addEventListener() {},
+  addEventListener(type, listener) {
+    if (type === "change") mediaQueryChange = listener;
+  },
 };
 
 const sandbox = {
@@ -185,6 +249,7 @@ const bootstrapSource = fs.readFileSync(
 );
 if (
   !/vendor\/three\.module\.min\.js/.test(bootstrapSource) ||
+  !/import\(\s*"\.\/model-library\.js\?v=[^"]+"\s*\)/.test(bootstrapSource) ||
   !/await import\("\.\/historical-events\.js\?v=[^"]+"\)/.test(bootstrapSource) ||
   !/await import\("\.\/gemini-choreography\.js\?v=[^"]+"\)/.test(bootstrapSource) ||
   !/await import\("\.\/globe-renderer\.js\?v=[^"]+"\)/.test(bootstrapSource)
@@ -206,9 +271,22 @@ if (
 if (
   !fs.existsSync(new URL("../vendor/three.module.min.js", import.meta.url)) ||
   !fs.existsSync(new URL("../vendor/three.core.min.js", import.meta.url)) ||
-  !fs.existsSync(new URL("../vendor/THREE-LICENSE.txt", import.meta.url))
+  !fs.existsSync(new URL("../vendor/THREE-LICENSE.txt", import.meta.url)) ||
+  !fs.existsSync(new URL("../model-library.js", import.meta.url)) ||
+  !fs.existsSync(new URL("../vendor/addons/loaders/GLTFLoader.js", import.meta.url)) ||
+  !fs.existsSync(new URL("../vendor/addons/utils/BufferGeometryUtils.js", import.meta.url)) ||
+  !fs.existsSync(new URL("../vendor/addons/utils/SkeletonUtils.js", import.meta.url))
 ) {
-  throw new Error("The pinned Three.js modules or their license are missing.");
+  throw new Error("The pinned Three.js model runtime or its license is missing.");
+}
+const { GLTFLoader } = await import(
+  "../vendor/addons/loaders/GLTFLoader.js"
+);
+const { mergeGeometries } = await import(
+  "../vendor/addons/utils/BufferGeometryUtils.js"
+);
+if (typeof GLTFLoader !== "function" || typeof mergeGeometries !== "function") {
+  throw new Error("The local Three.js GLB loader cannot be imported.");
 }
 const continentSource = fs.readFileSync(
   new URL("../continent-model.js", import.meta.url),
@@ -275,6 +353,16 @@ if (
 ) {
   throw new Error("The runtime catalog does not match HISTORICAL_EVENTS.md.");
 }
+const eventSummaries = sandbox.window.parseHistoricalEventSummaries(
+  markdownSource,
+);
+if (
+  Object.keys(eventSummaries).length !== 70 ||
+  !eventSummaries["T1-016"]?.includes("global environmental disruption")
+) {
+  throw new Error("The searchable event panels lost their historical summaries.");
+}
+sandbox.window.WORLD_EVENT_SUMMARIES = eventSummaries;
 for (const event of catalog) {
   const sourceRow = markdownRows.find((row) => row.id === event.id);
   const catalogTitle = (
@@ -283,6 +371,11 @@ for (const event of catalog) {
   ).replace(/\.$/, "");
   if (
     !Number.isFinite(event.spotlightYearsAgo) ||
+    !Number.isFinite(event.startYearsAgo) ||
+    !Number.isFinite(event.endYearsAgo) ||
+    event.startYearsAgo < event.spotlightYearsAgo ||
+    event.spotlightYearsAgo < event.endYearsAgo ||
+    event.endYearsAgo < 0 ||
     !event.timeLabel ||
     !event.title
   ) {
@@ -323,6 +416,22 @@ for (const event of catalog) {
     }
   }
 }
+const spanSentinels = new Map([
+  ["T1-016", [66_000_000, 66_000_000]],
+  ["T1-058", [87, 81]],
+  ["T1-059", [81, 35]],
+  ["T1-060", [81, 35]],
+  ["T1-062", [78, 0]],
+]);
+for (const [eventId, expectedSpan] of spanSentinels) {
+  const event = catalog.find((candidate) => candidate.id === eventId);
+  if (
+    event?.startYearsAgo !== expectedSpan[0] ||
+    event?.endYearsAgo !== expectedSpan[1]
+  ) {
+    throw new Error(`${eventId} lost its documented event span.`);
+  }
+}
 vm.runInNewContext(rendererSource, sandbox, { filename: "globe-renderer.js" });
 
 const source = fs.readFileSync(new URL("../app.js", import.meta.url), "utf8");
@@ -337,34 +446,124 @@ if (
   throw new Error("The bounded multi-input globe zoom is not configured.");
 }
 if (
-  !/HISTORY_DURATION_SECONDS = 300/.test(source) ||
-  !/EVENT_TARGET_SECONDS = 3\.2/.test(source) ||
-  !/smootherstep\(0\.3, 1, Math\.abs\(relative\)\)/.test(source) ||
-  !/getPlaybackPace/.test(source) ||
+  !/HISTORY_DURATION_SECONDS = 1200/.test(source) ||
+  !/speeds: \[0\.5, 1, 2, 5, 10\]/.test(source) ||
+  !/POINT_EVENT_VISIBILITY_SECONDS = 1\.4/.test(source) ||
+  !/getActiveHistoricalEvents/.test(source) ||
+  !/advanceTimeline/.test(source) ||
+  !/startProgress/.test(source) ||
+  !/endProgress/.test(source) ||
+  !/historicalEvents,/.test(source) ||
   !/drawGenericEvent/.test(source)
 ) {
-  throw new Error("The slower, event-aware Tier 1 recap is not configured.");
+  throw new Error("Full-span background event playback is not configured.");
 }
 if (
-  !/deriveRepresentativeEventFocus/.test(source) ||
-  !/visibleCount \* 10/.test(source)
+  /EVENT_TARGET_SECONDS/.test(source) ||
+  /getPlaybackPace/.test(source) ||
+  /playbackPace/.test(source) ||
+  /slowScale/.test(source) ||
+  /prerollWindow/.test(source)
 ) {
-  throw new Error("Event framing no longer keeps documented cues visible.");
+  throw new Error("Historical events still alter timeline speed.");
+}
+if (
+  /syncHistoricalEventFocus/.test(source) ||
+  /deriveRepresentativeEventFocus/.test(source) ||
+  /focusUntil/.test(source) ||
+  /longitudeVelocity/.test(source) ||
+  /latitudeVelocity/.test(source) ||
+  /state\.longitude\s*\+=\s*delta/.test(source)
+) {
+  throw new Error(
+    "The globe still contains automatic camera movement.",
+  );
 }
 for (const modeName of modeMethodNames) {
   if (!new RegExp(`draw${modeName}Event`).test(source)) {
     throw new Error(`The Canvas fallback is missing its ${modeName} motion.`);
   }
 }
-vm.runInNewContext(source, sandbox, { filename: "app.js" });
+const instrumentedSource = source.replace(
+  /  requestAnimationFrame\(tick\);\n\}\)\(\);\s*$/,
+  `  window.inspectWorldViewState = () => {
+    const activeEvents = getActiveHistoricalEvents(state.progress);
+    return {
+      longitude: state.longitude,
+      latitude: state.latitude,
+      zoom: state.zoom,
+      targetZoom: state.targetZoom,
+      progress: state.progress,
+      targetProgress: state.targetProgress,
+      playing: state.playing,
+      direction: state.direction,
+      speed: state.speeds[state.speedIndex],
+      selectedEventId: state.selectedEventId,
+      activeEvents: activeEvents.map(({ event, timing }) => ({
+        id: event.id,
+        presence: timing.presence,
+        phase: timing.phase,
+      })),
+    };
+  };
+  window.inspectWorldViewMotion = (eventId, progress) => {
+    const event = historicalEvents.find(
+      (candidate) => candidate.id === eventId,
+    );
+    return {
+      continentPhase: continentPhaseForProgress(progress),
+      frame: event
+        ? createHistoricalEventFrame(
+          event,
+          getEventTiming(event, progress),
+          progress,
+        )
+        : null,
+    };
+  };
+  requestAnimationFrame(tick);
+})();`,
+);
+if (instrumentedSource === source) {
+  throw new Error("The camera-state smoke instrumentation failed.");
+}
+vm.runInNewContext(instrumentedSource, sandbox, {
+  filename: "app.js",
+});
 
-if (typeof frameCallback !== "function") {
+if (
+  typeof frameCallback !== "function" ||
+  typeof sandbox.window.inspectWorldViewState !== "function"
+) {
   throw new Error("The animation loop did not start.");
 }
 
+const cameraIsEqual = (first, second) =>
+  Math.abs(first.longitude - second.longitude) < 1e-12 &&
+  Math.abs(first.latitude - second.latitude) < 1e-12 &&
+  Math.abs(first.zoom - second.zoom) < 1e-12;
+const initialCamera = sandbox.window.inspectWorldViewState();
 for (const timestamp of [16, 32, 48, 64]) {
   const currentFrame = frameCallback;
   currentFrame(timestamp);
+}
+if (
+  !cameraIsEqual(
+    initialCamera,
+    sandbox.window.inspectWorldViewState(),
+  )
+) {
+  throw new Error("The globe moved without learner input.");
+}
+const stateAfterIdleFrames = sandbox.window.inspectWorldViewState();
+if (
+  Math.abs(
+    stateAfterIdleFrames.targetProgress - 0.064 / 1200,
+  ) > 1e-12
+) {
+  throw new Error(
+    "The history timeline did not advance at its steady base rate.",
+  );
 }
 
 const canvas = elements.get("#world-canvas");
@@ -374,9 +573,23 @@ if (canvas.dataset.renderer !== "fallback") {
 canvas.listeners.get("pointerdown")({ clientX: 400, clientY: 300, pointerId: 1 });
 canvas.listeners.get("pointermove")({ clientX: 440, clientY: 260, pointerId: 1 });
 canvas.listeners.get("pointerup")({ pointerId: 1 });
+const cameraAfterDrag = sandbox.window.inspectWorldViewState();
+if (cameraIsEqual(initialCamera, cameraAfterDrag)) {
+  throw new Error("Direct globe dragging no longer rotates the model.");
+}
 frameCallback(80);
+if (
+  !cameraIsEqual(
+    cameraAfterDrag,
+    sandbox.window.inspectWorldViewState(),
+  )
+) {
+  throw new Error("The globe kept moving after pointer release.");
+}
 
 let wheelPrevented = false;
+const zoomBeforeWheel =
+  sandbox.window.inspectWorldViewState().zoom;
 canvas.listeners.get("wheel")({
   deltaY: -120,
   deltaMode: 0,
@@ -387,7 +600,22 @@ canvas.listeners.get("wheel")({
 if (!wheelPrevented) {
   throw new Error("Wheel zoom did not prevent the page gesture.");
 }
+const cameraAfterWheel = sandbox.window.inspectWorldViewState();
+if (
+  cameraAfterWheel.zoom === zoomBeforeWheel ||
+  cameraAfterWheel.zoom !== cameraAfterWheel.targetZoom
+) {
+  throw new Error("Wheel zoom was not applied directly from input.");
+}
 frameCallback(88);
+if (
+  !cameraIsEqual(
+    cameraAfterWheel,
+    sandbox.window.inspectWorldViewState(),
+  )
+) {
+  throw new Error("Zoom continued after the wheel input stopped.");
+}
 
 canvas.listeners.get("pointerdown")({
   clientX: 300,
@@ -488,17 +716,230 @@ const progressForYearsAgo = (years) => {
   return years <= 0 ? 1 : 0;
 };
 
+const phaseEvent = catalog.find((event) => event.id === "T1-024");
+const phaseStart = progressForYearsAgo(phaseEvent.startYearsAgo);
+const phaseEnd = progressForYearsAgo(phaseEvent.endYearsAgo);
+const quarterPhase = sandbox.window.inspectWorldViewMotion(
+  phaseEvent.id,
+  phaseStart + (phaseEnd - phaseStart) * 0.25,
+).frame.phase;
+const quarterContinentPhase =
+  sandbox.window.inspectWorldViewMotion(null, 0.1275).continentPhase;
+if (
+  Math.abs(quarterPhase - 0.25) > 1e-12 ||
+  Math.abs(quarterContinentPhase - 0.25) > 1e-12
+) {
+  throw new Error("Timeline phases are being eased before their renderers.");
+}
+
+const cameraBeforeSearch = sandbox.window.inspectWorldViewState();
+const searchInput = elements.get("#event-search-input");
+searchInput.value = "Chicxulub";
+searchInput.listeners.get("input")();
+if (
+  searchInput.attributes.get("aria-expanded") !== "true" ||
+  elements.get("#event-search-results").children.length !== 1
+) {
+  throw new Error("Event search did not expose the expected result.");
+}
+let searchKeyPrevented = false;
+searchInput.listeners.get("keydown")({
+  key: "ArrowDown",
+  preventDefault() {
+    searchKeyPrevented = true;
+  },
+});
+searchInput.listeners.get("keydown")({
+  key: "Enter",
+  preventDefault() {
+    searchKeyPrevented = true;
+  },
+});
+const searchedState = sandbox.window.inspectWorldViewState();
+const chicxulub = catalog.find((event) => event.id === "T1-016");
+if (
+  !searchKeyPrevented ||
+  searchedState.selectedEventId !== "T1-016" ||
+  Math.abs(
+    searchedState.targetProgress -
+      progressForYearsAgo(chicxulub.spotlightYearsAgo),
+  ) > 1e-12 ||
+  elements.get("#event-panel").hidden ||
+  !elements.get("#event-panel-title").textContent.includes("mass extinction") ||
+  !elements.get("#event-panel-summary").textContent.includes(
+    "global environmental disruption",
+  )
+) {
+  throw new Error("Selecting a search result did not jump to and explain the event.");
+}
+if (!cameraIsEqual(cameraBeforeSearch, searchedState)) {
+  throw new Error("Event search unexpectedly took control of the globe camera.");
+}
+elements.get("#event-panel-close").listeners.get("click")();
+if (!elements.get("#event-panel").hidden) {
+  throw new Error("The event information panel did not close.");
+}
+const panelAnimationDurations = elements.get("#event-panel")
+  .animationCalls.map(({ options }) => options.duration);
+if (
+  panelAnimationDurations.length !== 2 ||
+  panelAnimationDurations[0] !== 220 ||
+  panelAnimationDurations[1] !== 150
+) {
+  throw new Error("The event panel lost its enter or exit animation.");
+}
+
+const decolonization = catalog.find((event) => event.id === "T1-059");
+searchInput.value = decolonization.id;
+searchInput.listeners.get("input")();
+elements.get("#event-search-results").children[0].listeners.get("click")();
+const decolonizationState = sandbox.window.inspectWorldViewState();
+if (
+  decolonizationState.selectedEventId !== decolonization.id ||
+  decolonizationState.activeEvents[0]?.id !== decolonization.id ||
+  Math.abs(
+    decolonizationState.targetProgress -
+      progressForYearsAgo(decolonization.spotlightYearsAgo),
+  ) > 1e-12
+) {
+  throw new Error("Event search did not emphasize the selected event's model.");
+}
+elements.get("#event-panel-close").listeners.get("click")();
+
 for (const event of catalog) {
   scrubber.value = String(
     Math.round(progressForYearsAgo(event.spotlightYearsAgo) * 10000),
   );
   scrubber.listeners.get("input")();
-  const accessibleTitle = event.accessibleTitle || event.title;
+  const activeIds =
+    sandbox.window.inspectWorldViewState().activeEvents
+      .map((activeEvent) => activeEvent.id);
+  if (!activeIds.includes(event.id)) {
+    throw new Error(`${event.id} is absent at its documented spotlight.`);
+  }
+}
+if (
+  scrubber.attributes.get("aria-valuetext")?.includes(
+    catalog.at(-1).title,
+  )
+) {
+  throw new Error("An event still takes over the timeline readout.");
+}
+
+let rateTimestamp = 146;
+const measuredAdvances = [];
+for (const progress of [0.3, 0.91, 0.985]) {
+  scrubber.value = String(Math.round(progress * 10000));
+  scrubber.listeners.get("input")();
+  playButton.listeners.get("click")();
+  const before = sandbox.window.inspectWorldViewState().targetProgress;
+  frameCallback(rateTimestamp);
+  const after = sandbox.window.inspectWorldViewState().targetProgress;
+  measuredAdvances.push(after - before);
+  playButton.listeners.get("click")();
+  rateTimestamp += 50;
+}
+const expectedAdvance = 0.05 * 2 / 1200;
+if (
+  measuredAdvances.some(
+    (advance) => Math.abs(advance - expectedAdvance) > 1e-12,
+  )
+) {
+  throw new Error(
+    "Event density still changes the master timeline rate.",
+  );
+}
+
+scrubber.value = "4000";
+scrubber.listeners.get("input")();
+playButton.listeners.get("click")();
+const beforeSlowFrame =
+  sandbox.window.inspectWorldViewState().targetProgress;
+frameCallback(rateTimestamp + 50);
+const slowFrameAdvance =
+  sandbox.window.inspectWorldViewState().targetProgress -
+  beforeSlowFrame;
+playButton.listeners.get("click")();
+rateTimestamp += 66;
+if (Math.abs(slowFrameAdvance - 0.1 * 2 / 1200) > 1e-12) {
+  throw new Error(
+    "A slower render frame changed the timeline's wall-clock rate.",
+  );
+}
+
+for (const expectedLabel of ["5×", "10×", "0.5×", "1×", "2×"]) {
+  speedButton.listeners.get("click")();
   if (
-    !scrubber.attributes.get("aria-valuetext")?.includes(event.timeLabel) ||
-    !scrubber.attributes.get("aria-valuetext")?.includes(accessibleTitle)
+    speedButton.textContent !== expectedLabel ||
+    speedButton.attributes.get("aria-label") !==
+      `Playback speed: ${expectedLabel}`
   ) {
-    throw new Error(`The timeline could not reach ${event.id}.`);
+    throw new Error(`The ${expectedLabel} playback speed is unavailable.`);
+  }
+}
+
+const sampleEventSpan = (event, fractions) => {
+  let previousPhase = -1;
+  for (const fraction of fractions) {
+    const years =
+      event.startYearsAgo +
+      (event.endYearsAgo - event.startYearsAgo) * fraction;
+    scrubber.value = String(
+      Math.round(progressForYearsAgo(years) * 10000),
+    );
+    scrubber.listeners.get("input")();
+    const activeEvent =
+      sandbox.window.inspectWorldViewState().activeEvents
+        .find((candidate) => candidate.id === event.id);
+    if (!activeEvent || activeEvent.presence <= 0) {
+      throw new Error(
+        `${event.id} disappeared inside its documented span.`,
+      );
+    }
+    if (activeEvent.phase + 1e-9 < previousPhase) {
+      throw new Error(`${event.id} no longer progresses monotonically.`);
+    }
+    previousPhase = activeEvent.phase;
+  }
+};
+for (const event of catalog) {
+  sampleEventSpan(
+    event,
+    event.startYearsAgo === event.endYearsAgo
+      ? [0]
+      : [0, 0.25, 0.5, 0.75, 1],
+  );
+}
+
+scrubber.value = String(
+  Math.round(progressForYearsAgo(57) * 10000),
+);
+scrubber.listeners.get("input")();
+const eventsActiveIn1969 = new Set(
+  sandbox.window.inspectWorldViewState().activeEvents
+    .map((event) => event.id),
+);
+if (
+  !elements.get("#active-event-meta").textContent.includes(
+    `${eventsActiveIn1969.size - 1} other events also visible`,
+  )
+) {
+  throw new Error("Concurrent models are not summarized beside the main event.");
+}
+for (
+  const eventId of [
+    "T1-059",
+    "T1-060",
+    "T1-061",
+    "T1-062",
+    "T1-063",
+    "T1-064",
+    "T1-065",
+    "T1-066",
+  ]
+) {
+  if (!eventsActiveIn1969.has(eventId)) {
+    throw new Error(`${eventId} is missing from the 1969 overlap.`);
   }
 }
 
@@ -529,7 +970,8 @@ for (const mode of expectedModes) {
   ) {
     throw new Error(`${mode} lost its accessible motion description.`);
   }
-  frameCallback(88);
+  frameCallback(rateTimestamp);
+  rateTimestamp += 16;
 }
 
 const impactEvent = catalog.find((event) => event.id === "T1-016");
@@ -538,13 +980,22 @@ scrubber.value = String(
 );
 scrubber.listeners.get("input")();
 if (
-  !scrubber.attributes.get("aria-valuetext")?.includes("66.0 million years ago") ||
-  !scrubber.attributes.get("aria-valuetext")?.includes("Cretaceous–Paleogene") ||
-  !elements.get("#era-value").textContent.includes("Chicxulub")
+  !sandbox.window.inspectWorldViewState().activeEvents.some(
+    (event) => event.id === "T1-016",
+  ) ||
+  elements.get("#active-event").hidden ||
+  elements.get("#active-event-title").textContent !== impactEvent.title ||
+  !elements.get("#active-event-meta").textContent.includes(
+    impactEvent.timeLabel,
+  ) ||
+  elements.get("#era-value").textContent.includes("Chicxulub")
 ) {
-  throw new Error("The timeline did not expose the Chicxulub impact event.");
+  throw new Error(
+    "The Chicxulub scene lost its visible identity or generic timeline context.",
+  );
 }
-frameCallback(96);
+frameCallback(rateTimestamp);
+rateTimestamp += 16;
 
 const warEvent = catalog.find((event) => event.id === "T1-058");
 scrubber.value = String(
@@ -559,28 +1010,87 @@ if (
 ) {
   throw new Error("The war announcement lost the catalog's fuller framing.");
 }
-frameCallback(112);
+frameCallback(rateTimestamp);
 
 scrubber.value = "6350";
 scrubber.listeners.get("input")();
 if (
-  !scrubber.attributes.get("aria-valuetext")?.includes(
-    "Breakup of Pangaea",
+  !sandbox.window.inspectWorldViewState().activeEvents.some(
+    (event) => event.id === "T1-014",
   )
 ) {
   throw new Error("The timeline did not expose the continent-breakup stage.");
 }
 
-scrubber.value = "8200";
+const peoplingEvent = catalog.find((event) => event.id === "T1-024");
+scrubber.value = String(
+  Math.round(
+    progressForYearsAgo(
+      (
+        peoplingEvent.startYearsAgo +
+        peoplingEvent.endYearsAgo
+      ) / 2,
+    ) * 10000,
+  ),
+);
 scrubber.listeners.get("pointerdown")();
 scrubber.listeners.get("input")();
 scrubber.listeners.get("change")();
 if (
-  !scrubber.attributes.get("aria-valuetext")?.includes(
-    "Peopling of the Americas",
+  !sandbox.window.inspectWorldViewState().activeEvents.some(
+    (event) => event.id === "T1-024",
   )
 ) {
-  throw new Error("The timeline scrubber did not update its educational label.");
+  throw new Error("The timeline scrubber lost a documented event span.");
+}
+
+if (typeof mediaQueryChange !== "function") {
+  throw new Error("Reduced-motion changes are not observed.");
+}
+if (!sandbox.window.inspectWorldViewState().playing) {
+  playButton.listeners.get("click")();
+}
+frameCallback(rateTimestamp + 100);
+mediaQuery.matches = true;
+mediaQueryChange({ matches: true });
+const reducedState = sandbox.window.inspectWorldViewState();
+if (
+  reducedState.playing ||
+  Math.abs(reducedState.progress - reducedState.targetProgress) > 1e-12 ||
+  !elements.get("#history-status").textContent.includes("reduced motion")
+) {
+  throw new Error("Reduced motion did not stop playback and settle the timeline.");
+}
+const reducedImpact = sandbox.window.inspectWorldViewMotion(
+  "T1-016",
+  progressForYearsAgo(chicxulub.spotlightYearsAgo),
+).frame;
+const war = catalog.find((event) => event.id === "T1-058");
+const reducedWar = sandbox.window.inspectWorldViewMotion(
+  war.id,
+  progressForYearsAgo(war.spotlightYearsAgo),
+).frame;
+if (
+  reducedImpact.flash !== 0 ||
+  reducedImpact.shockPhase !== 1 ||
+  reducedImpact.aftermath !== 0 ||
+  reducedWar.phase !== 1
+) {
+  throw new Error("Dedicated event motion is not static under reduced motion.");
+}
+const reducedPanelAnimationCount =
+  elements.get("#event-panel").animationCalls.length;
+searchInput.value = "T1-058";
+searchInput.listeners.get("input")();
+searchInput.listeners.get("keydown")({
+  key: "Enter",
+  preventDefault() {},
+});
+if (
+  elements.get("#event-panel").animationCalls.length !==
+    reducedPanelAnimationCount
+) {
+  throw new Error("The event panel still animates under reduced motion.");
 }
 
 console.log("World View Model smoke test passed.");

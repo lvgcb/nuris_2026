@@ -26,16 +26,20 @@ Make the scale and sequence of Earth history intuitive without asking the learne
 - A finite library of restrained 3D museum scenes for geology, ecosystems, migration, settlement, exchange, industry, institutions, crises, and orbital history
 - Gemini-assisted scene direction that selects only from that validated library; the browser still animates every frame deterministically from timeline progress
 - A brief high-contrast hold and mobile-scaled event cues so each animation remains legible at classroom distance
-- Event-aware recap pacing that slows around dense historical periods
+- A steady twenty-minute 1× recap, with 0.5×, 1×, 2×, 5×, and 10× controls whose speed never changes because of events
 - Smooth scrubbing between eras
 - A minimal era name and date readout
+- Search across all 70 Tier 1 turning points by event name, date, or catalog ID
+- A dismissible right-side event panel with the event's significance and map context
 
 ## Interaction principles
 
-- The globe should keep moving while history plays, with its surface moving beneath a stable light source so the day–night boundary reads naturally.
+- History, continents, and event scenes may keep changing while playback runs, but the globe’s camera orientation and zoom stay exactly where the learner leaves them.
 - Scrubbing should blend toward the chosen time instead of jumping between slides.
 - The timeline is the main control and must be usable without instructions.
+- Selecting a search result pauses playback, moves the timeline to the event's reviewed start, and opens its contextual information without moving the globe camera.
 - Dragging the globe in any direction is optional exploration, not a requirement.
+- Globe rotation and zoom respond only to direct pointer, wheel, pinch, or focused-keyboard input and stop as soon as that input stops.
 - Keyboard and reduced-motion preferences remain supported.
 
 ## Personality
@@ -46,8 +50,8 @@ Curious, lucid, cinematic, and calm. It should feel like a dark classroom observ
 
 - Use simple, age-appropriate era names.
 - Prefer a few legible signals over many labels.
-- Show events only at their point on the timeline; do not leave permanent markers on the globe.
-- Give overlapping or long-running events one clearly labeled spotlight moment while preserving their full date range in the readout.
+- Show each event throughout its reviewed start-to-end interval; true point events receive only a brief visual cue.
+- Let overlapping events coexist as background scenes without replacing the current time and era in the timeline readout.
 - Treat deep-time sites and all broad routes as schematic camera anchors until audited paleogeography and dated geometry are available.
 - Treat war-theater locations as schematic educational anchors, not exhaustive fronts or territorial claims.
 - Use weapon paths only when a particular route is historically supported; label endpoints and damaged areas as approximate, and never generalize one weapon across an entire war.
@@ -68,8 +72,7 @@ Curious, lucid, cinematic, and calm. It should feel like a dark classroom observ
 
 ## Not in the first version
 
-- Search
-- Event cards
+- Persistent event cards or multi-panel dashboards
 - Country borders
 - Filters and layers
 - Long explanations

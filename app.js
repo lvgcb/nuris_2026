@@ -12,7 +12,22 @@
   const scrubber = document.querySelector("#time-scrubber");
   const timeValue = document.querySelector("#time-value");
   const eraValue = document.querySelector("#era-value");
+  const activeEvent = document.querySelector("#active-event");
+  const activeEventTitle = document.querySelector("#active-event-title");
+  const activeEventMeta = document.querySelector("#active-event-meta");
   const status = document.querySelector("#history-status");
+  const eventSearch = document.querySelector("#event-search");
+  const eventSearchInput = document.querySelector("#event-search-input");
+  const eventSearchResults = document.querySelector("#event-search-results");
+  const eventSearchClear = document.querySelector("#event-search-clear");
+  const eventPanel = document.querySelector("#event-panel");
+  const eventPanelClose = document.querySelector("#event-panel-close");
+  const eventPanelTime = document.querySelector("#event-panel-time");
+  const eventPanelTitle = document.querySelector("#event-panel-title");
+  const eventPanelSummary = document.querySelector("#event-panel-summary");
+  const eventPanelScope = document.querySelector("#event-panel-scope");
+  const eventPanelType = document.querySelector("#event-panel-type");
+  const eventPanelMap = document.querySelector("#event-panel-map");
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   const TAU = Math.PI * 2;
@@ -22,9 +37,9 @@
   const MAX_ZOOM = 2.4;
   const KEYBOARD_ZOOM_STEP = 1.18;
   const PRESENT_YEAR = 2026;
-  const HISTORY_DURATION_SECONDS = 300;
-  const EVENT_TARGET_SECONDS = 3.2;
-  const EVENT_PREROLL_MINIMUM = 0.0012;
+  const HISTORY_DURATION_SECONDS = 1200;
+  const POINT_EVENT_VISIBILITY_SECONDS = 1.4;
+  const EVENT_FADE_SECONDS = 0.45;
   const SCRUBBER_SCALE = Number(scrubber.max) || 10_000;
   const integerFormatter = new Intl.NumberFormat("en-US");
   const eventModeDescriptions = Object.freeze({
@@ -34,6 +49,22 @@
     movement: "Shown as open route fronts moving along raised paths.",
     crisis: "Shown as a dim veil and segmented broken rings contracting.",
     system: "Shown as pylons and cross-braces assembling.",
+  });
+  const eventModeLabels = Object.freeze({
+    planetary: "Planetary change",
+    emergence: "Emergence",
+    network: "Exchange network",
+    movement: "Movement and expansion",
+    crisis: "Crisis and disruption",
+    system: "System and institution",
+  });
+  const eventSummaryFallbacks = Object.freeze({
+    planetary: "A long-term change to Earth systems whose effects are shown across the globe.",
+    emergence: "A development that appeared in several places or spread from documented evidence sites.",
+    network: "A connected historical system that linked people, places, goods, or ideas.",
+    movement: "A historical expansion or movement shown along documented or schematic routes.",
+    crisis: "A major disruption that changed societies, environments, or both.",
+    system: "A historical system or institution that formed, expanded, or changed over time.",
   });
   const eventSceneDescriptions = Object.freeze({
     planetary_fragments: "Rocky fragments gather around the young Earth.",
@@ -232,12 +263,9 @@
     playing: !reduceMotion.matches,
     direction: 1,
     speedIndex: 1,
-    speeds: [0.5, 1, 2, 4],
-    playbackPace: 1,
+    speeds: [0.5, 1, 2, 5, 10],
     longitude: -0.35,
     latitude: -0.16,
-    longitudeVelocity: 0,
-    latitudeVelocity: 0,
     starOffset: 0,
     zoom: 1,
     targetZoom: 1,
@@ -248,11 +276,7 @@
     lastPointerY: 0,
     lastTime: performance.now(),
     lastAnnouncement: -1,
-    lastFocusedEvent: null,
-    focusLongitude: 0,
-    focusLatitude: 0,
-    focusUntil: 0,
-    manualRotationUntil: 0,
+    selectedEventId: null,
   };
 
   function seededRandom(seed) {
@@ -284,7 +308,7 @@
 
   function setZoom(nextZoom, announce = false) {
     state.targetZoom = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
-    if (reduceMotion.matches) state.zoom = state.targetZoom;
+    state.zoom = state.targetZoom;
     if (announce) {
       status.textContent =
         `Globe zoom: ${Math.round(state.targetZoom * 100)}%.`;
@@ -334,68 +358,340 @@
   }
 
   function prepareHistoricalEvents(records) {
-    const prepared = records
-      .map((record) => ({
-        ...record,
-        kind: record.kind || "generic",
-        progress: progressForYearsAgo(record.spotlightYearsAgo),
-      }))
-      .sort(
-        (first, second) =>
-          first.progress - second.progress ||
-          first.id.localeCompare(second.id),
-      );
-
     return Object.freeze(
-      prepared.map((event, index) => {
-        const previousGap = index > 0
-          ? event.progress - prepared[index - 1].progress
-          : Number.POSITIVE_INFINITY;
-        const nextGap = index < prepared.length - 1
-          ? prepared[index + 1].progress - event.progress
-          : Number.POSITIVE_INFINITY;
-        const closestGap = Math.min(previousGap, nextGap);
-        const usableGap = Number.isFinite(closestGap)
-          ? closestGap
-          : 0.012;
-        const resolutionFloor = 0.65 / SCRUBBER_SCALE;
-        const labelWindow = Math.min(
-          0.006,
-          Math.max(resolutionFloor, usableGap * 0.44),
-        );
-        const visualWindow = Math.min(
-          0.009,
-          Math.max(resolutionFloor * 1.2, usableGap * 0.49),
-        );
-        const availableVisualWidth =
-          visualWindow *
-          (index === 0 || index === prepared.length - 1 ? 1 : 2);
-        const slowScale = clamp(
-          (
-            availableVisualWidth *
-            HISTORY_DURATION_SECONDS
-          ) / EVENT_TARGET_SECONDS,
-          0.015,
-          1,
-        );
+      records
+        .map((record) => {
+          const progress = progressForYearsAgo(
+            record.spotlightYearsAgo,
+          );
+          const startProgress = progressForYearsAgo(
+            record.startYearsAgo,
+          );
+          const endProgress = progressForYearsAgo(
+            record.endYearsAgo,
+          );
+          const pointEvent =
+            Math.abs(endProgress - startProgress) < Number.EPSILON;
+          const pointHalfWindow =
+            POINT_EVENT_VISIBILITY_SECONDS /
+            HISTORY_DURATION_SECONDS /
+            2;
+          let activeStart = startProgress;
+          let activeEnd = endProgress;
+          if (pointEvent) {
+            activeStart = progress - pointHalfWindow;
+            activeEnd = progress + pointHalfWindow;
+            if (activeStart < 0) {
+              activeEnd -= activeStart;
+              activeStart = 0;
+            } else if (activeEnd > 1) {
+              activeStart -= activeEnd - 1;
+              activeEnd = 1;
+            }
+          }
 
-        return Object.freeze({
-          ...event,
-          labelWindow,
-          visualWindow,
-          slowScale,
-          prerollWindow: Math.max(
-            visualWindow * 3.2,
-            EVENT_PREROLL_MINIMUM,
-          ),
-        });
-      }),
+          return Object.freeze({
+            ...record,
+            kind: record.kind || "generic",
+            progress,
+            startProgress,
+            endProgress,
+            activeStart,
+            activeEnd,
+            pointEvent,
+            fadeWindow:
+              EVENT_FADE_SECONDS / HISTORY_DURATION_SECONDS,
+          });
+        })
+        .sort(
+          (first, second) =>
+            first.progress - second.progress ||
+            first.id.localeCompare(second.id),
+        ),
     );
+  }
+
+  function getEventTiming(event, progress) {
+    const duration = Math.max(
+      event.activeEnd - event.activeStart,
+      Number.EPSILON,
+    );
+    const phase = clamp(
+      (progress - event.activeStart) / duration,
+      0,
+      1,
+    );
+    let presence = 0;
+
+    if (
+      progress >= event.activeStart &&
+      progress <= event.activeEnd
+    ) {
+      presence = 1;
+    } else if (
+      progress >= event.activeStart - event.fadeWindow &&
+      progress < event.activeStart
+    ) {
+      presence = smootherstep(
+        event.activeStart - event.fadeWindow,
+        event.activeStart,
+        progress,
+      );
+    } else if (
+      progress > event.activeEnd &&
+      progress <= event.activeEnd + event.fadeWindow
+    ) {
+      presence =
+        1 -
+        smootherstep(
+          event.activeEnd,
+          event.activeEnd + event.fadeWindow,
+          progress,
+        );
+    }
+
+    return { presence, phase };
+  }
+
+  function getActiveHistoricalEvents(progress) {
+    return historicalEvents
+      .map((event) => ({
+        event,
+        timing: getEventTiming(event, progress),
+      }))
+      .filter(({ timing }) => timing.presence > 0.001)
+      .sort((first, second) => {
+        const firstDistance = Math.abs(
+          progress - first.event.progress,
+        );
+        const secondDistance = Math.abs(
+          progress - second.event.progress,
+        );
+        return (
+          firstDistance - secondDistance ||
+          (
+            first.event.activeEnd - first.event.activeStart
+          ) -
+          (
+            second.event.activeEnd - second.event.activeStart
+          ) ||
+          first.event.id.localeCompare(second.event.id)
+        );
+      });
   }
 
   historicalEvents = prepareHistoricalEvents(
     window.WORLD_TIER1_EVENTS || [],
   );
+
+  let searchMatches = [];
+  let highlightedSearchIndex = -1;
+  let eventPanelAnimation = null;
+
+  function normalizeEventSearch(value) {
+    return String(value || "")
+      .normalize("NFKD")
+      .replace(/\p{Diacritic}/gu, "")
+      .toLocaleLowerCase("en")
+      .replace(/[^\p{Letter}\p{Number}]+/gu, " ")
+      .trim();
+  }
+
+  function eventSearchScore(event, query) {
+    const titles = [event.accessibleTitle, event.title]
+      .filter(Boolean)
+      .map(normalizeEventSearch);
+    const time = normalizeEventSearch(event.timeLabel);
+    const id = normalizeEventSearch(event.id);
+    if (titles.includes(query) || id === query) return 0;
+    if (titles.some((title) => title.startsWith(query))) return 1;
+    if (titles.some((title) => title.includes(query))) return 2;
+    if (time.includes(query) || id.includes(query)) return 3;
+    return Number.POSITIVE_INFINITY;
+  }
+
+  function closeSearchResults() {
+    searchMatches = [];
+    highlightedSearchIndex = -1;
+    eventSearchResults.hidden = true;
+    eventSearchResults.replaceChildren();
+    eventSearchInput.setAttribute("aria-expanded", "false");
+    eventSearchInput.removeAttribute("aria-activedescendant");
+  }
+
+  function setHighlightedSearchIndex(index) {
+    if (!searchMatches.length) return;
+    highlightedSearchIndex =
+      (index + searchMatches.length) % searchMatches.length;
+    const options = eventSearchResults.children;
+    for (let optionIndex = 0; optionIndex < options.length; optionIndex += 1) {
+      const selected = optionIndex === highlightedSearchIndex;
+      options[optionIndex].setAttribute("aria-selected", String(selected));
+      if (selected) {
+        eventSearchInput.setAttribute(
+          "aria-activedescendant",
+          options[optionIndex].id,
+        );
+        options[optionIndex].scrollIntoView?.({ block: "nearest" });
+      }
+    }
+  }
+
+  function renderEventSearchResults() {
+    const query = normalizeEventSearch(eventSearchInput.value);
+    eventSearchClear.hidden = !query;
+    eventSearchResults.replaceChildren();
+    highlightedSearchIndex = -1;
+
+    if (!query) {
+      closeSearchResults();
+      return;
+    }
+
+    searchMatches = historicalEvents
+      .map((event) => ({ event, score: eventSearchScore(event, query) }))
+      .filter(({ score }) => Number.isFinite(score))
+      .sort(
+        (first, second) =>
+          first.score - second.score ||
+          first.event.progress - second.event.progress,
+      )
+      .slice(0, 7)
+      .map(({ event }) => event);
+
+    if (!searchMatches.length) {
+      const empty = document.createElement("li");
+      empty.className = "event-search-empty";
+      empty.textContent = "No matching event in the current catalog.";
+      eventSearchResults.append(empty);
+      eventSearchResults.hidden = false;
+      eventSearchInput.setAttribute("aria-expanded", "true");
+      return;
+    }
+
+    searchMatches.forEach((event, index) => {
+      const option = document.createElement("li");
+      option.className = "event-search-option";
+      option.id = `event-search-option-${event.id}`;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+
+      const title = document.createElement("span");
+      title.className = "event-search-option-title";
+      title.textContent = event.accessibleTitle || event.title;
+      const time = document.createElement("span");
+      time.className = "event-search-option-time";
+      time.textContent = `${event.id} · ${event.timeLabel}`;
+      option.append(title, time);
+      option.addEventListener("pointerdown", (pointerEvent) => {
+        pointerEvent.preventDefault();
+      });
+      option.addEventListener("click", () => selectHistoricalEvent(event));
+      eventSearchResults.append(option);
+    });
+
+    eventSearchResults.hidden = false;
+    eventSearchInput.setAttribute("aria-expanded", "true");
+  }
+
+  function getEventMapDescription(event) {
+    const descriptions = [];
+    if (event.global) descriptions.push("Global view");
+    if (event.sites?.length) {
+      descriptions.push(
+        `${event.sites.length} mapped ${event.sites.length === 1 ? "anchor" : "anchors"}`,
+      );
+    }
+    if (event.routes?.length) {
+      descriptions.push(
+        `${event.routes.length} ${event.routes.length === 1 ? "route" : "routes"}`,
+      );
+    }
+    return descriptions.length
+      ? descriptions.join(" · ")
+      : "Earth-system overview";
+  }
+
+  function showEventPanel(event) {
+    const title = event.accessibleTitle || event.title;
+    eventPanelTime.textContent = `Selected event · ${event.id} · ${event.timeLabel}`;
+    eventPanelTitle.textContent = title;
+    eventPanelSummary.textContent =
+      window.WORLD_EVENT_SUMMARIES?.[event.id] ||
+      event.accessibleDescription ||
+      eventSummaryFallbacks[event.mode] ||
+      "A major turning point in the model's historical timeline.";
+    eventPanelScope.textContent = event.global
+      ? "Planetary or global"
+      : "Regional or connected regions";
+    eventPanelType.textContent = eventModeLabels[event.mode] || "Historical event";
+    eventPanelMap.textContent = getEventMapDescription(event);
+    eventPanel.hidden = false;
+    eventPanelAnimation?.cancel();
+    if (!reduceMotion.matches && typeof eventPanel.animate === "function") {
+      eventPanelAnimation = eventPanel.animate(
+        [
+          { opacity: 0, transform: "translateX(0.75rem)" },
+          { opacity: 1, transform: "translateX(0)" },
+        ],
+        {
+          duration: 220,
+          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+        },
+      );
+    }
+    eventPanel.focus({ preventScroll: true });
+  }
+
+  function closeEventPanel({ restoreFocus = false } = {}) {
+    state.selectedEventId = null;
+    eventPanelAnimation?.cancel();
+    eventPanelAnimation =
+      !reduceMotion.matches && typeof eventPanel.animate === "function"
+        ? eventPanel.animate(
+          [
+            { opacity: 1, transform: "translateX(0)" },
+            { opacity: 0, transform: "translateX(0.5rem)" },
+          ],
+          {
+            duration: 150,
+            easing: "cubic-bezier(0.55, 0.085, 0.68, 0.53)",
+          },
+        )
+        : null;
+    if (eventPanelAnimation) {
+      const closingAnimation = eventPanelAnimation;
+      closingAnimation.onfinish = () => {
+        if (eventPanelAnimation !== closingAnimation) return;
+        eventPanelAnimation = null;
+        if (!state.selectedEventId) eventPanel.hidden = true;
+      };
+    } else {
+      eventPanel.hidden = true;
+    }
+    if (restoreFocus) eventSearchInput.focus({ preventScroll: true });
+  }
+
+  function selectHistoricalEvent(event) {
+    if (!event) return;
+    state.playing = false;
+    state.scrubbing = false;
+    state.direction = 1;
+    state.progress = event.progress;
+    state.targetProgress = event.progress;
+    state.lastAnnouncement = -1;
+    state.selectedEventId = event.id;
+    eventSearchInput.value = event.accessibleTitle || event.title;
+    eventSearchClear.hidden = false;
+    closeSearchResults();
+    syncPlaybackButton();
+    setRangeVisual(state.progress);
+    updateReadout(true);
+    window.primeEventChoreography?.(event);
+    showEventPanel(event);
+    status.textContent =
+      `${event.accessibleTitle || event.title}. Timeline moved to the event spotlight: ${event.timeLabel}.`;
+  }
 
   window.addEventListener(
     "world:choreography-ready",
@@ -408,10 +704,7 @@
         (candidate) => candidate.id === eventId,
       );
       if (!event) return;
-      const relative =
-        (state.progress - event.progress) / event.visualWindow;
-      const presence =
-        1 - smootherstep(0.3, 1, Math.abs(relative));
+      const { presence } = getEventTiming(event, state.progress);
       if (
         state.scrubbing ||
         !state.playing ||
@@ -424,98 +717,27 @@
     },
   );
 
-  function getActiveHistoricalEvent(progress) {
-    let selected = null;
-    let selectedDistance = Number.POSITIVE_INFINITY;
-
-    for (const event of historicalEvents) {
-      const normalizedDistance =
-        Math.abs(progress - event.progress) / event.labelWindow;
-      if (
-        normalizedDistance <= 1 &&
-        normalizedDistance < selectedDistance
-      ) {
-        selected = event;
-        selectedDistance = normalizedDistance;
-      }
-    }
-
-    return selected;
-  }
-
-  function getPlaybackPace(progress) {
-    let pace = 1;
-
-    for (const event of historicalEvents) {
-      const distance = Math.abs(progress - event.progress);
-      if (distance >= event.prerollWindow) continue;
-      const influence =
-        1 -
-        smootherstep(
-          event.visualWindow * 0.8,
-          event.prerollWindow,
-          distance,
-        );
-      pace = Math.min(
-        pace,
-        1 - (1 - event.slowScale) * influence,
-      );
-    }
-
-    return clamp(pace, 0.015, 1);
-  }
-
-  function primeUpcomingChoreography(progress) {
-    if (typeof window.primeEventChoreography !== "function") return;
-    let nearestEvent = null;
-    let nearestDistance = Number.POSITIVE_INFINITY;
-    for (const event of historicalEvents) {
-      if (event.kind !== "generic") continue;
-      const distance = Math.abs(progress - event.progress);
-      if (
-        distance <= event.prerollWindow &&
-        distance < nearestDistance
-      ) {
-        nearestEvent = event;
-        nearestDistance = distance;
-      }
-    }
-    if (nearestEvent) {
-      window.primeEventChoreography(nearestEvent);
-    }
-  }
-
-  function getHistoricalEventFrame(progress) {
-    let selectedEvent = null;
-    let selectedPresence = 0;
-    let selectedRelative = 0;
-
-    for (const event of historicalEvents) {
-      const relative = (progress - event.progress) / event.visualWindow;
-      const presence =
-        1 - smootherstep(0.3, 1, Math.abs(relative));
-      if (presence > selectedPresence) {
-        selectedEvent = event;
-        selectedPresence = presence;
-        selectedRelative = relative;
-      }
-    }
-
-    if (!selectedEvent || selectedPresence <= 0.001) {
-      activeChoreographyEventId = null;
-      activeChoreography = null;
-      return null;
-    }
+  function createHistoricalEventFrame(
+    selectedEvent,
+    timing,
+    progress,
+    detailed = false,
+  ) {
+    const selectedPresence = timing.presence;
+    const selectedRelative = timing.phase * 2 - 1;
 
     if (selectedEvent.kind === "impact") {
-      activeChoreographyEventId = null;
-      activeChoreography = null;
-      const flash =
-        1 - smootherstep(0, 0.2, Math.abs(selectedRelative));
-      const shockPhase = smootherstep(-0.25, 0.55, selectedRelative);
-      const aftermath =
-        smootherstep(0.02, 0.28, selectedRelative) *
-        (1 - smootherstep(0.48, 1, selectedRelative));
+      const motion = !reduceMotion.matches;
+      const flash = motion
+        ? 1 - smootherstep(0, 0.2, Math.abs(selectedRelative))
+        : 0;
+      const shockPhase = motion
+        ? smootherstep(-0.25, 0.55, selectedRelative)
+        : 1;
+      const aftermath = motion
+        ? smootherstep(0.02, 0.28, selectedRelative) *
+          (1 - smootherstep(0.48, 1, selectedRelative))
+        : 0;
       const anchor =
         typeof window.getHistoricalContinentPoint === "function"
           ? window.getHistoricalContinentPoint(
@@ -533,6 +755,11 @@
         id: selectedEvent.id,
         kind: selectedEvent.kind,
         title: selectedEvent.title,
+        mode: selectedEvent.mode,
+        tone: selectedEvent.tone,
+        global: Boolean(selectedEvent.global),
+        focus: selectedEvent.focus || null,
+        sites: selectedEvent.sites || [],
         latitude: anchor.latitude,
         longitude: anchor.longitude,
         presence: selectedPresence,
@@ -543,32 +770,41 @@
     }
 
     if (selectedEvent.kind === "war") {
-      activeChoreographyEventId = null;
-      activeChoreography = null;
       return {
         id: selectedEvent.id,
         kind: selectedEvent.kind,
         title: selectedEvent.title,
+        mode: selectedEvent.mode,
+        tone: selectedEvent.tone,
+        global: Boolean(selectedEvent.global),
         focus: selectedEvent.focus,
+        sites: selectedEvent.sites || [],
         theaters: selectedEvent.theaters,
         damagedAreas: selectedEvent.damagedAreas,
         missilePaths: selectedEvent.missilePaths,
         presence: selectedPresence,
-        phase: smootherstep(-0.65, 0.55, selectedRelative),
-        yearPhase: smootherstep(-0.86, 0.86, selectedRelative),
+        phase: reduceMotion.matches ? 1 : timing.phase,
+        yearPhase: timing.phase,
       };
     }
 
     const phase = reduceMotion.matches
       ? 1
-      : smootherstep(-0.72, 0.72, selectedRelative);
-    if (activeChoreographyEventId !== selectedEvent.id) {
+      : timing.phase;
+    if (
+      detailed &&
+      activeChoreographyEventId !== selectedEvent.id
+    ) {
       activeChoreographyEventId = selectedEvent.id;
       activeChoreography =
         window.getEventChoreography?.(selectedEvent) || null;
     }
-    const choreography = activeChoreography;
-    window.primeEventChoreography?.(selectedEvent);
+    const choreography = detailed
+      ? activeChoreography
+      : null;
+    if (detailed) {
+      window.primeEventChoreography?.(selectedEvent);
+    }
 
     return {
       id: selectedEvent.id,
@@ -594,13 +830,37 @@
     };
   }
 
+  function getHistoricalEventFrames(progress) {
+    const activeEvents = getActiveHistoricalEvents(progress);
+    if (!activeEvents.length) {
+      activeChoreographyEventId = null;
+      activeChoreography = null;
+      return [];
+    }
+
+    const frames = activeEvents.map(
+      ({ event, timing }, index) =>
+        createHistoricalEventFrame(
+          event,
+          timing,
+          progress,
+          index === 0,
+        ),
+    );
+    if (frames[0]?.kind !== "generic") {
+      activeChoreographyEventId = null;
+      activeChoreography = null;
+    }
+    return frames;
+  }
+
   function continentPhaseForProgress(progress) {
     if (progress <= continentFrameProgress[0]) return 0;
     for (let index = 0; index < continentFrameProgress.length - 1; index += 1) {
       const start = continentFrameProgress[index];
       const end = continentFrameProgress[index + 1];
       if (progress <= end) {
-        return index + smootherstep(start, end, progress);
+        return index + (progress - start) / (end - start);
       }
     }
     return continentFrameProgress.length - 1;
@@ -655,105 +915,32 @@
     return "Present day";
   }
 
-  function focusVector([longitude, latitude]) {
-    const lon = longitude * DEG;
-    const lat = latitude * DEG;
-    const cosLat = Math.cos(lat);
-    return [
-      Math.sin(lon) * cosLat,
-      Math.sin(lat),
-      Math.cos(lon) * cosLat,
-    ];
-  }
-
-  function deriveRepresentativeEventFocus(event) {
-    const candidates = [
-      ...(event.sites || []),
-      ...(event.routes || []).map(
-        (route) => greatCircleCoordinate(route, 0.5),
-      ),
-    ];
-    if (!candidates.length) return null;
-    const vectors = candidates.map(focusVector);
-    const currentVector = focusVector([
-      state.longitude / DEG,
-      state.latitude / DEG,
-    ]);
-    let bestIndex = 0;
-    let bestScore = Number.NEGATIVE_INFINITY;
-
-    for (
-      let candidateIndex = 0;
-      candidateIndex < candidates.length;
-      candidateIndex += 1
-    ) {
-      const candidate = vectors[candidateIndex];
-      let visibleCount = 0;
-      let visibleDepth = 0;
-      for (const point of vectors) {
-        const depth =
-          candidate[0] * point[0] +
-          candidate[1] * point[1] +
-          candidate[2] * point[2];
-        if (depth > 0.12) visibleCount += 1;
-        visibleDepth += Math.max(0, depth);
-      }
-      const currentDepth =
-        candidate[0] * currentVector[0] +
-        candidate[1] * currentVector[1] +
-        candidate[2] * currentVector[2];
-      const score =
-        visibleCount * 10 + visibleDepth + currentDepth * 0.01;
-      if (score > bestScore) {
-        bestScore = score;
-        bestIndex = candidateIndex;
-      }
-    }
-
-    return candidates[bestIndex];
-  }
-
-  function syncHistoricalEventFocus(event) {
-    if (!event) {
-      state.lastFocusedEvent = null;
-      return;
-    }
-    if (event.id === state.lastFocusedEvent) return;
-    state.lastFocusedEvent = event.id;
-
-    if (
-      reduceMotion.matches ||
-      performance.now() < state.manualRotationUntil
-    ) {
-      return;
-    }
-
-    const focus = event.focus ||
-      (event.kind === "impact"
-        ? [event.longitude, event.latitude]
-        : event.kind === "war"
-          ? [20, 22]
-          : deriveRepresentativeEventFocus(event));
-    if (!focus) return;
-
-    state.focusLongitude = focus[0] * DEG;
-    state.focusLatitude = focus[1] * DEG;
-    state.focusUntil = performance.now() + 4200;
-  }
-
   function updateReadout(forceAnnouncement = false) {
     const moment = getMilestone(state.progress);
-    const event = getActiveHistoricalEvent(state.progress);
-    syncHistoricalEventFocus(event);
-    const years = event ? event.spotlightYearsAgo : moment.years;
-    const era = event ? event.title : moment.era;
-    const accessibleEra = event?.accessibleTitle || era;
-    const timeText = event?.timeLabel || formatTime(years);
+    const activeEvents = getActiveHistoricalEvents(state.progress);
+    const event = activeEvents[0]?.event || null;
+    const otherEventCount = activeEvents.length - 1;
+    const years = moment.years;
+    const era = moment.era;
+    const timeText = formatTime(years);
     timeValue.textContent = timeText;
     eraValue.textContent = era;
+    activeEvent.hidden = !event;
+    if (event) {
+      activeEventTitle.textContent = event.title;
+      activeEventMeta.textContent = [
+        event.timeLabel,
+        eventModeLabels[event.mode] || "Historical event",
+        otherEventCount
+          ? `${otherEventCount} other ${otherEventCount === 1 ? "event" : "events"} also visible`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }
     scrubber.setAttribute(
       "aria-valuetext",
-      `${timeText}, ${accessibleEra}`,
+      `${timeText}, ${era}`,
     );
 
     const announcementBucket = Math.floor(state.progress * 20);
@@ -782,7 +969,17 @@
               : "",
           ].join("")
           : "";
-      status.textContent = `${timeText}. ${accessibleEra}.${description}`;
+      const eventAnnouncement = event
+        ? ` Main animated event: ${
+          event.accessibleTitle || event.title
+        }.${otherEventCount
+          ? ` ${otherEventCount} other ${
+            otherEventCount === 1 ? "event is" : "events are"
+          } also visible.`
+          : ""}`
+        : "";
+      status.textContent =
+        `${timeText}. ${era}.${eventAnnouncement}${description}`;
       state.lastAnnouncement = announcementKey;
     }
   }
@@ -793,6 +990,27 @@
     if (!state.scrubbing) {
       scrubber.value = String(Math.round(progress * SCRUBBER_SCALE));
     }
+  }
+
+  function advanceTimeline(elapsedSeconds) {
+    const playbackDistance =
+      elapsedSeconds *
+      (1 / HISTORY_DURATION_SECONDS) *
+      state.speeds[state.speedIndex];
+    let nextProgress =
+      state.targetProgress + playbackDistance * state.direction;
+
+    while (nextProgress > 1 || nextProgress < 0) {
+      if (nextProgress > 1) {
+        nextProgress = 2 - nextProgress;
+        state.direction = -1;
+      } else {
+        nextProgress = -nextProgress;
+        state.direction = 1;
+      }
+    }
+
+    state.targetProgress = nextProgress;
   }
 
   function togglePlayback() {
@@ -2391,7 +2609,8 @@
 
   function render(time) {
     const globe = getGlobeGeometry();
-    const historicalEvent = getHistoricalEventFrame(state.progress);
+    const historicalEvents = getHistoricalEventFrames(state.progress);
+    const historicalEvent = historicalEvents[0] || null;
     if (renderer) {
       renderer.render({
         time,
@@ -2402,6 +2621,7 @@
         starOffset: state.starOffset,
         continentPhase: continentPhaseForProgress(state.progress),
         historicalEvent,
+        historicalEvents,
         globe,
       });
       return;
@@ -2412,73 +2632,31 @@
     drawLand(globe);
     drawDirectionalFlows(
       globe,
-      historicalEvent?.presence || 0,
+      Math.max(
+        0,
+        ...historicalEvents.map((event) => event.presence || 0),
+      ),
     );
     drawVolumeShade(globe);
     drawCityLights(globe);
-    drawHistoricalEvent(globe, historicalEvent);
+    for (const event of [...historicalEvents].reverse()) {
+      drawHistoricalEvent(globe, event);
+    }
     drawAtmosphere(globe);
   }
 
   function tick(time) {
-    const delta = Math.min((time - state.lastTime) / 1000, 0.05);
+    const elapsed = Math.max(0, (time - state.lastTime) / 1000);
+    const delta = Math.min(elapsed, 0.05);
     state.lastTime = time;
 
     if (state.playing && !state.scrubbing) {
-      const targetPace = getPlaybackPace(state.targetProgress);
-      state.playbackPace = targetPace < state.playbackPace
-        ? targetPace
-        : state.playbackPace +
-          (targetPace - state.playbackPace) *
-          (1 - Math.exp(-delta * 5));
-      const playbackRate =
-        (1 / HISTORY_DURATION_SECONDS) *
-        state.speeds[state.speedIndex] *
-        state.playbackPace;
-      const motionScale = reduceMotion.matches ? 0.2 : 1;
-      state.targetProgress += delta * playbackRate * state.direction * motionScale;
-      if (state.targetProgress >= 1) {
-        state.targetProgress = 1;
-        state.direction = -1;
-      } else if (state.targetProgress <= 0) {
-        state.targetProgress = 0;
-        state.direction = 1;
-      }
+      advanceTimeline(elapsed);
     }
 
-    const smoothing = 1 - Math.exp(-delta * 9);
+    const smoothing = 1 - Math.exp(-elapsed * 9);
     state.progress += (state.targetProgress - state.progress) * smoothing;
     state.progress = clamp(state.progress, 0, 1);
-    const zoomSmoothing = reduceMotion.matches
-      ? 1
-      : 1 - Math.exp(-delta * 12);
-    state.zoom += (state.targetZoom - state.zoom) * zoomSmoothing;
-    primeUpcomingChoreography(state.targetProgress);
-
-    if (!state.dragging && !reduceMotion.matches) {
-      if (performance.now() < state.focusUntil) {
-        const focusSmoothing = 1 - Math.exp(-delta * 2.15);
-        const longitudeDifference = Math.atan2(
-          Math.sin(state.focusLongitude - state.longitude),
-          Math.cos(state.focusLongitude - state.longitude),
-        );
-        state.longitude += longitudeDifference * focusSmoothing;
-        state.latitude +=
-          (state.focusLatitude - state.latitude) * focusSmoothing;
-        state.longitudeVelocity = 0;
-        state.latitudeVelocity = 0;
-      } else {
-        state.longitude += delta * (0.052 + state.longitudeVelocity);
-        state.latitude = clamp(
-          state.latitude + state.latitudeVelocity * delta,
-          -1.35,
-          1.35,
-        );
-        const dragDecay = Math.pow(0.05, delta);
-        state.longitudeVelocity *= dragDecay;
-        state.latitudeVelocity *= dragDecay;
-      }
-    }
 
     if (!reduceMotion.matches) {
       state.starOffset += delta * STAR_DRIFT_SPEED;
@@ -2490,6 +2668,60 @@
     requestAnimationFrame(tick);
   }
 
+  eventSearch.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!searchMatches.length) renderEventSearchResults();
+    selectHistoricalEvent(
+      searchMatches[Math.max(0, highlightedSearchIndex)] || null,
+    );
+  });
+
+  eventSearchInput.addEventListener("input", renderEventSearchResults);
+  eventSearchInput.addEventListener("focus", () => {
+    if (normalizeEventSearch(eventSearchInput.value)) {
+      renderEventSearchResults();
+    }
+  });
+  eventSearchInput.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!searchMatches.length) renderEventSearchResults();
+      if (searchMatches.length) {
+        setHighlightedSearchIndex(
+          highlightedSearchIndex + (event.key === "ArrowDown" ? 1 : -1),
+        );
+      }
+      return;
+    }
+
+    if (event.key === "Enter" && searchMatches.length) {
+      event.preventDefault();
+      selectHistoricalEvent(
+        searchMatches[Math.max(0, highlightedSearchIndex)],
+      );
+      return;
+    }
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (!eventSearchResults.hidden) {
+        closeSearchResults();
+      } else if (!eventPanel.hidden) {
+        closeEventPanel();
+      }
+    }
+  });
+
+  eventSearchClear.addEventListener("click", () => {
+    eventSearchInput.value = "";
+    eventSearchClear.hidden = true;
+    closeSearchResults();
+    eventSearchInput.focus({ preventScroll: true });
+  });
+  eventPanelClose.addEventListener("click", () => {
+    closeEventPanel({ restoreFocus: true });
+  });
+
   playButton.addEventListener("click", togglePlayback);
   speedButton.addEventListener("click", () => setSpeed(state.speedIndex + 1));
 
@@ -2499,7 +2731,6 @@
 
   scrubber.addEventListener("input", () => {
     state.targetProgress = Number(scrubber.value) / SCRUBBER_SCALE;
-    state.playbackPace = getPlaybackPace(state.targetProgress);
     scrubber.style.setProperty("--progress", `${state.targetProgress * 100}%`);
     if (!state.scrubbing) state.progress = state.targetProgress;
     updateReadout();
@@ -2533,12 +2764,8 @@
 
     if (activePointers.size !== 1) return;
     state.dragging = true;
-    state.focusUntil = 0;
-    state.manualRotationUntil = performance.now() + 15000;
     state.lastPointerX = event.clientX;
     state.lastPointerY = event.clientY;
-    state.longitudeVelocity = 0;
-    state.latitudeVelocity = 0;
   });
 
   canvas.addEventListener("pointermove", (event) => {
@@ -2565,8 +2792,6 @@
     const latitudeRotation = deltaY * 0.006;
     state.longitude -= longitudeRotation;
     state.latitude = clamp(state.latitude + latitudeRotation, -1.35, 1.35);
-    state.longitudeVelocity = -longitudeRotation * 8;
-    state.latitudeVelocity = latitudeRotation * 8;
   });
 
   const finishGlobeDrag = (event) => {
@@ -2606,6 +2831,12 @@
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT") return;
 
+    if (event.key === "Escape" && !eventPanel.hidden) {
+      event.preventDefault();
+      closeEventPanel({ restoreFocus: true });
+      return;
+    }
+
     if (
       document.activeElement === canvas &&
       ["+", "=", "-", "_", "0"].includes(event.key)
@@ -2626,8 +2857,6 @@
       ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown"].includes(event.code)
     ) {
       event.preventDefault();
-      state.focusUntil = 0;
-      state.manualRotationUntil = performance.now() + 15000;
       const step = 0.1;
       if (event.code === "ArrowRight") state.longitude -= step;
       if (event.code === "ArrowLeft") state.longitude += step;
@@ -2654,10 +2883,12 @@
   });
 
   reduceMotion.addEventListener("change", () => {
-    state.longitudeVelocity = 0;
-    state.latitudeVelocity = 0;
     if (reduceMotion.matches) {
       state.playing = false;
+      state.progress = state.targetProgress;
+      eventPanelAnimation?.cancel();
+      eventPanelAnimation = null;
+      if (!state.selectedEventId) eventPanel.hidden = true;
       syncPlaybackButton();
       status.textContent = "History is paused because reduced motion is enabled.";
     }

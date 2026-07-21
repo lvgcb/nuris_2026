@@ -9,13 +9,100 @@
       content="Explore the history of Earth and humanity on a continuously changing globe."
     />
     <title>World View Model</title>
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=20260721-20" />
   </head>
   <body>
     <a class="skip-link" href="#time-controls">Skip to time controls</a>
 
     <main class="world-stage" aria-labelledby="page-title">
       <h1 id="page-title" class="sr-only">World View Model</h1>
+
+      <form class="event-search" id="event-search" role="search" novalidate>
+        <div class="event-search-shell">
+          <svg class="event-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10.8" cy="10.8" r="6.4" />
+            <path d="m15.6 15.6 4.1 4.1" />
+          </svg>
+          <label class="event-search-field" for="event-search-input">
+            <span>Find an event</span>
+            <input
+              id="event-search-input"
+              type="search"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-controls="event-search-results"
+              aria-describedby="event-search-help"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Search 70 turning points"
+            />
+          </label>
+          <button
+            class="event-search-clear"
+            id="event-search-clear"
+            type="button"
+            aria-label="Clear event search"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m7 7 10 10M17 7 7 17" />
+            </svg>
+          </button>
+        </div>
+        <p id="event-search-help" class="sr-only">
+          Type an event name, date, or catalog ID. Use the arrow keys to review
+          matches and Enter to open one.
+        </p>
+        <ul
+          class="event-search-results"
+          id="event-search-results"
+          role="listbox"
+          aria-label="Historical event matches"
+          hidden
+        ></ul>
+      </form>
+
+      <aside
+        class="event-panel"
+        id="event-panel"
+        aria-labelledby="event-panel-title"
+        tabindex="-1"
+        hidden
+      >
+        <header class="event-panel-header">
+          <div>
+            <p class="event-panel-eyebrow" id="event-panel-time"></p>
+            <h2 id="event-panel-title"></h2>
+          </div>
+          <button
+            class="event-panel-close"
+            id="event-panel-close"
+            type="button"
+            aria-label="Close event information"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m7 7 10 10M17 7 7 17" />
+            </svg>
+          </button>
+        </header>
+        <p class="event-panel-summary" id="event-panel-summary"></p>
+        <dl class="event-panel-facts">
+          <div>
+            <dt>Scope</dt>
+            <dd id="event-panel-scope"></dd>
+          </div>
+          <div>
+            <dt>Event type</dt>
+            <dd id="event-panel-type"></dd>
+          </div>
+          <div>
+            <dt>Map view</dt>
+            <dd id="event-panel-map"></dd>
+          </div>
+        </dl>
+      </aside>
+
       <canvas
         id="world-canvas"
         tabindex="0"
@@ -28,6 +115,19 @@
         the globe is focused, use the arrow keys to rotate it, plus and minus to
         zoom, or zero to reset the zoom.
       </p>
+
+      <section
+        class="active-event"
+        id="active-event"
+        aria-label="Event represented by the main animated model"
+        hidden
+      >
+        <p class="active-event-heading">
+          <span>Main model</span>
+          <strong id="active-event-title"></strong>
+        </p>
+        <p class="active-event-meta" id="active-event-meta"></p>
+      </section>
 
       <section
         class="timeline"
@@ -91,6 +191,6 @@
 
     <noscript>This experience needs JavaScript to animate the globe and timeline.</noscript>
     <script src="continent-model.js"></script>
-    <script type="module" src="bootstrap.js?v=20260720-14"></script>
+    <script type="module" src="bootstrap.js?v=20260721-21"></script>
   </body>
 </html>
