@@ -33,8 +33,8 @@
   ]);
   const CHOREOGRAPHY_EVENT_MODEL_VARIANTS = Object.freeze({
     "T3-079": Object.freeze({
-      modelKey: "apollo_lunar_module",
-      actorLimit: 3,
+      modelKey: "saturn_v",
+      actorLimit: 2,
     }),
   });
   const CHOREOGRAPHY_SCENE_PROFILES = Object.freeze({
@@ -2703,7 +2703,7 @@
                   : new THREE.Mesh(
                       geometry,
                       modelKey === "orbital_system" ||
-                        modelKey === "apollo_lunar_module"
+                        modelKey === "saturn_v"
                         ? coreMaterial
                         : modelKey === "cell_colony"
                           ? haloMaterial
@@ -3514,9 +3514,16 @@
           CHOREOGRAPHY_ACTOR_LIMIT,
         ),
       );
-      const eventModelVariant =
+      const requestedEventModelVariant =
         choreography.scene === "orbital_system"
           ? CHOREOGRAPHY_EVENT_MODEL_VARIANTS[event.id]
+          : null;
+      const eventModelVariant =
+        requestedEventModelVariant &&
+        this.choreographyModelGeometries[
+          requestedEventModelVariant.modelKey
+        ]
+          ? requestedEventModelVariant
           : null;
       this.choreographyActorCount = Math.min(
         requestedDensity,
@@ -3551,7 +3558,7 @@
           : profile.form;
         const variantModelKey = eventModelVariant?.modelKey;
         actor.modelKey =
-          index === 0 &&
+          index < (eventModelVariant?.actorLimit ?? 0) &&
           variantModelKey &&
           actor.parts.models[variantModelKey]
             ? variantModelKey
@@ -4394,6 +4401,10 @@
         model.userData.choreographyBaseRotationZ || 0,
       );
       model.scale.setScalar(1);
+      if (actor.modelKey === "saturn_v") {
+        model.rotation.x = Math.PI * 0.5;
+        model.scale.set(1.6, 1.6, 1);
+      }
 
       if (CHOREOGRAPHY_HUMAN_SCENES.has(scene)) {
         if (

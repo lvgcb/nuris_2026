@@ -3,7 +3,7 @@
 These 20 local GLB files give every choreography scene a recognizable subject:
 planet, terrain, wave, iceberg, cloud, cell, tree, person, tool, cargo, book,
 ship, satellite, settlement, farm, factory, civic building, first-aid kit, or
-ruins. Apollo 11 adds an event-specific NASA lunar module. Population scenes
+ruins. Apollo 11 adds an event-specific NASA Saturn V. Population scenes
 share the person, and contraction/damage scenes share the ruins.
 
 At runtime the loader merges each model into shared geometry and uses
@@ -16,6 +16,6 @@ procedural forms remain available only when an asset cannot be loaded. Source
 pages and licenses are recorded in
 [`../ATTRIBUTION.md`](../ATTRIBUTION.md).
 
-For Apollo 11, only the largest hero actor swaps to the lunar module; two small
-supporting actors remain satellites. Other Space Age events continue to use the
-generic satellite model.
+For Apollo 11, two opposite Saturn V actors replace the generic orbital ensemble
+so one widened, black-and-white silhouette remains visible around the globe.
+Other Space Age events continue to use the generic satellite model.

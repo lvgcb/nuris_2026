@@ -263,7 +263,7 @@ const requiredPublicFiles = [
   "assets/models/industry.glb",
   "assets/models/institution.glb",
   "assets/models/orbital.glb",
-  "assets/models/apollo-lunar-module.glb",
+  "assets/models/saturn-v.glb",
   "assets/models/health.glb",
   "assets/models/ruins.glb",
 ];
@@ -442,8 +442,8 @@ for (const modelFile of modelFiles) {
       );
     }
   }
-  if (modelFile === "assets/models/apollo-lunar-module.glb") {
-    const spec = MODEL_SPECS.apollo_lunar_module;
+  if (modelFile === "assets/models/saturn-v.glb") {
+    const spec = MODEL_SPECS.saturn_v;
     const authoredModel = flattenModel(
       sourceModel.scene,
       spec.height,
@@ -464,14 +464,16 @@ for (const modelFile of modelFiles) {
       new THREE.Vector3(),
     );
     if (
-      spec.source !== "assets/models/apollo-lunar-module.glb" ||
-      authoredPosition.count < 10_000 ||
+      spec.source !== "assets/models/saturn-v.glb" ||
+      sourceModel.animations.length !== 0 ||
+      authoredPosition.count > 110_000 ||
       authoredPalette.size < 4 ||
-      Math.min(authoredSize.x, authoredSize.y, authoredSize.z) < 0.075 ||
-      Math.max(authoredSize.x, authoredSize.y, authoredSize.z) > 0.09
+      authoredSize.z < 0.135 ||
+      authoredSize.z > 0.145 ||
+      authoredSize.z / Math.max(authoredSize.x, authoredSize.y) < 5
     ) {
       throw new Error(
-        "The Apollo lunar module lost its scale or matte part palette.",
+        "The Apollo Saturn V lost its tall, matte silhouette.",
       );
     }
     authoredModel.dispose();

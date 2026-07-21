@@ -65,8 +65,8 @@ const authoredCellGeometry = authoredSettlementGeometry.clone();
 authoredCellGeometry.name = "authored-cell-test";
 const authoredOrbitalGeometry = authoredSettlementGeometry.clone();
 authoredOrbitalGeometry.name = "authored-orbital-test";
-const authoredApolloGeometry = authoredSettlementGeometry.clone();
-authoredApolloGeometry.name = "authored-apollo-test";
+const authoredSaturnGeometry = authoredSettlementGeometry.clone();
+authoredSaturnGeometry.name = "authored-saturn-test";
 const authoredRuinsGeometry = authoredSettlementGeometry.clone();
 authoredRuinsGeometry.name = "authored-ruins-test";
 const authoredSettlementMap = new THREE.DataTexture(
@@ -114,7 +114,7 @@ const sandbox = {
       maritime_exchange: authoredShipGeometry,
       cell_colony: authoredCellGeometry,
       orbital_system: authoredOrbitalGeometry,
-      apollo_lunar_module: authoredApolloGeometry,
+      saturn_v: authoredSaturnGeometry,
       system_contraction: authoredRuinsGeometry,
       settlement_damage: authoredRuinsGeometry,
     }),
@@ -937,6 +937,31 @@ if (
   );
 }
 
+const saturnVariantGeometry =
+  renderer.choreographyModelGeometries.saturn_v;
+renderer.choreographyModelGeometries.saturn_v = null;
+renderEvent(
+  genericEvent("T3-079", "network", {
+    global: false,
+    choreography: choreography(
+      "test:apollo-fallback:1",
+      "orbital_system",
+      "assemble",
+    ),
+  }),
+);
+if (
+  renderer.choreographyActors[0].modelKey !== "orbital_system" ||
+  renderer.choreographyActorCount !== 10 ||
+  renderer.choreographyActors[0].parts.models.saturn_v.visible
+) {
+  throw new Error(
+    "Apollo 11 did not fall back when its Saturn V was unavailable.",
+  );
+}
+renderer.choreographyModelGeometries.saturn_v =
+  saturnVariantGeometry;
+
 renderEvent(
   genericEvent("T3-079", "network", {
     global: false,
@@ -949,20 +974,28 @@ renderEvent(
 );
 if (
   renderer.choreographyActors[0].modelKey !==
-    "apollo_lunar_module" ||
+    "saturn_v" ||
   !renderer.choreographyActors[0].parts.models
-    .apollo_lunar_module.visible ||
+    .saturn_v.visible ||
   renderer.choreographyActors[0].parts.models
-    .apollo_lunar_module.geometry !== authoredApolloGeometry ||
+    .saturn_v.geometry !== authoredSaturnGeometry ||
   renderer.choreographyActors[0].parts.models
-    .apollo_lunar_module.material.transparent ||
-  renderer.choreographyActorCount !== 3 ||
+    .saturn_v.material.transparent ||
+  Math.abs(
+    renderer.choreographyActors[0].parts.models.saturn_v.rotation.x -
+      Math.PI * 0.5,
+  ) > 1e-8 ||
+  renderer.choreographyActors[0].parts.models.saturn_v.scale.x !== 1.6 ||
+  renderer.choreographyActorCount !== 2 ||
   renderer.choreographyActors[0].parts.models.orbital_system.visible ||
-  renderer.choreographyActors[1].modelKey !== "orbital_system" ||
-  !renderer.choreographyActors[1].parts.models.orbital_system.visible
+  renderer.choreographyActors[1].modelKey !== "saturn_v" ||
+  !renderer.choreographyActors[1].parts.models.saturn_v.visible ||
+  renderer.choreographyActors[0].group.position.dot(
+    renderer.choreographyActors[1].group.position,
+  ) >= 0
 ) {
   throw new Error(
-    "Apollo 11 lost its distinct lunar-module hero model.",
+    "Apollo 11 lost its distinct Saturn V hero model.",
   );
 }
 
@@ -987,7 +1020,7 @@ renderEvent({ ...animatedOrbitEvent, phase: 0.24 });
 if (
   renderer.choreographyActors[0].modelKey !== "orbital_system" ||
   renderer.choreographyActors[0].parts.models
-    .apollo_lunar_module.visible
+    .saturn_v.visible
 ) {
   throw new Error(
     "The Apollo-specific model leaked into another orbital event.",

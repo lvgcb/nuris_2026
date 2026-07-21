@@ -76,18 +76,10 @@ export const MODEL_SPECS = Object.freeze({
     height: 0.065,
     span: 0.16,
   }),
-  apollo_lunar_module: Object.freeze({
-    source: "assets/models/apollo-lunar-module.glb",
-    height: 0.085,
-    span: 0.17,
-    colors: Object.freeze({
-      default: 0xb5a06b,
-      group13_10: 0xc6a45d,
-      group13_pC: 0x8d969a,
-      group31_10: 0xe9e2cc,
-      pPlane1: 0x263b57,
-      pPlane2: 0x263b57,
-    }),
+  saturn_v: Object.freeze({
+    source: "assets/models/saturn-v.glb",
+    height: 0.14,
+    span: 0.06,
   }),
   population_flow: HUMAN_MODEL,
   settlement_growth: Object.freeze({
@@ -189,6 +181,21 @@ export function flattenModel(
       ? new THREE.Color(partColorValue)
       : null;
     let geometry = object.geometry.clone();
+    const encodedPosition = geometry.getAttribute("position");
+    if (!(encodedPosition.array instanceof Float32Array)) {
+      const positions = new Float32Array(
+        encodedPosition.count * 3,
+      );
+      for (let index = 0; index < encodedPosition.count; index += 1) {
+        positions[index * 3] = encodedPosition.getX(index);
+        positions[index * 3 + 1] = encodedPosition.getY(index);
+        positions[index * 3 + 2] = encodedPosition.getZ(index);
+      }
+      geometry.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(positions, 3),
+      );
+    }
     geometry.applyMatrix4(object.matrixWorld);
     if (geometry.index) {
       const nonIndexed = geometry.toNonIndexed();

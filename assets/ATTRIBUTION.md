@@ -43,11 +43,11 @@ The following models are available under
 
 The Apollo-specific model comes from NASA's free 3D resource catalog:
 
-- `apollo-lunar-module.glb` — derived from NASA's
-  [Apollo Lunar Module](https://github.com/nasa/NASA-3D-Resources/tree/master/3D%20Models/Apollo%20Lunar%20Module).
-  The local copy removes inert exporter tracks, reduces the mesh for globe-scale
-  display, removes source textures in favor of the app's matte palette, and uses
-  decoder-free mesh quantization.
+- `saturn-v.glb` — derived from NASA's
+  [Saturn V](https://github.com/nasa/NASA-3D-Resources/tree/master/3D%20Models/Saturn%20V).
+  The local copy removes inert exporter tracks, textures, UVs, and source normals
+  for globe-scale display, preserves the connected source geometry without mesh
+  simplification, and uses decoder-free mesh quantization.
   NASA media is used under the
   [NASA media usage guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/).
   NASA does not endorse this project.
