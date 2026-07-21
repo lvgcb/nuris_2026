@@ -2,7 +2,7 @@ import * as THREE from "./vendor/three.module.min.js";
 
 window.THREE = THREE;
 const modelLibraryPromise = import(
-  "./model-library.js?v=20260721-21"
+  "./model-library.js?v=20260721-22"
 )
   .then(({ loadWorldModels }) => loadWorldModels())
   .catch(() => Object.freeze({}));
@@ -27,5 +27,5 @@ try {
 
 window.WORLD_MODEL_LIBRARY = await modelLibraryPromise;
 await import("./gemini-choreography.js?v=20260721-20");
-await import("./globe-renderer.js?v=20260721-25");
+await import("./globe-renderer.js?v=20260721-26");
 await import("./app.js?v=20260721-25");

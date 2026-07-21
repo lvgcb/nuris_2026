@@ -41,6 +41,17 @@ The following models are available under
 - `ship.glb` — `Ship_Small.gltf`, from Quaternius's
   [Pirate Kit](https://quaternius.com/packs/piratekit.html).
 
+The Apollo-specific model comes from NASA's free 3D resource catalog:
+
+- `apollo-lunar-module.glb` — derived from NASA's
+  [Apollo Lunar Module](https://github.com/nasa/NASA-3D-Resources/tree/master/3D%20Models/Apollo%20Lunar%20Module).
+  The local copy removes inert exporter tracks, reduces the mesh for globe-scale
+  display, removes source textures in favor of the app's matte palette, and uses
+  decoder-free mesh quantization.
+  NASA media is used under the
+  [NASA media usage guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/).
+  NASA does not endorse this project.
+
 The following models are available under
 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/):
 

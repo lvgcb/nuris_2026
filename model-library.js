@@ -13,7 +13,7 @@ const RUINS_MODEL = Object.freeze({
   span: 0.18,
 });
 
-const MODEL_SPECS = Object.freeze({
+export const MODEL_SPECS = Object.freeze({
   planetary_fragments: Object.freeze({
     source: "assets/models/planet.glb",
     height: 0.14,
@@ -75,6 +75,19 @@ const MODEL_SPECS = Object.freeze({
     source: "assets/models/orbital.glb",
     height: 0.065,
     span: 0.16,
+  }),
+  apollo_lunar_module: Object.freeze({
+    source: "assets/models/apollo-lunar-module.glb",
+    height: 0.085,
+    span: 0.17,
+    colors: Object.freeze({
+      default: 0xb5a06b,
+      group13_10: 0xc6a45d,
+      group13_pC: 0x8d969a,
+      group31_10: 0xe9e2cc,
+      pPlane1: 0x263b57,
+      pPlane2: 0x263b57,
+    }),
   }),
   population_flow: HUMAN_MODEL,
   settlement_growth: Object.freeze({

@@ -65,6 +65,8 @@ const authoredCellGeometry = authoredSettlementGeometry.clone();
 authoredCellGeometry.name = "authored-cell-test";
 const authoredOrbitalGeometry = authoredSettlementGeometry.clone();
 authoredOrbitalGeometry.name = "authored-orbital-test";
+const authoredApolloGeometry = authoredSettlementGeometry.clone();
+authoredApolloGeometry.name = "authored-apollo-test";
 const authoredRuinsGeometry = authoredSettlementGeometry.clone();
 authoredRuinsGeometry.name = "authored-ruins-test";
 const authoredSettlementMap = new THREE.DataTexture(
@@ -112,6 +114,7 @@ const sandbox = {
       maritime_exchange: authoredShipGeometry,
       cell_colony: authoredCellGeometry,
       orbital_system: authoredOrbitalGeometry,
+      apollo_lunar_module: authoredApolloGeometry,
       system_contraction: authoredRuinsGeometry,
       settlement_damage: authoredRuinsGeometry,
     }),
@@ -934,6 +937,35 @@ if (
   );
 }
 
+renderEvent(
+  genericEvent("T3-079", "network", {
+    global: false,
+    choreography: choreography(
+      "test:apollo-variant:1",
+      "orbital_system",
+      "assemble",
+    ),
+  }),
+);
+if (
+  renderer.choreographyActors[0].modelKey !==
+    "apollo_lunar_module" ||
+  !renderer.choreographyActors[0].parts.models
+    .apollo_lunar_module.visible ||
+  renderer.choreographyActors[0].parts.models
+    .apollo_lunar_module.geometry !== authoredApolloGeometry ||
+  renderer.choreographyActors[0].parts.models
+    .apollo_lunar_module.material.transparent ||
+  renderer.choreographyActorCount !== 3 ||
+  renderer.choreographyActors[0].parts.models.orbital_system.visible ||
+  renderer.choreographyActors[1].modelKey !== "orbital_system" ||
+  !renderer.choreographyActors[1].parts.models.orbital_system.visible
+) {
+  throw new Error(
+    "Apollo 11 lost its distinct lunar-module hero model.",
+  );
+}
+
 const animatedOrbitEvent = genericEvent(
   "animated-orbit",
   "system",
@@ -952,6 +984,15 @@ const orbitPoseSignature = () =>
     .map((value) => value.toFixed(8))
     .join(",");
 renderEvent({ ...animatedOrbitEvent, phase: 0.24 });
+if (
+  renderer.choreographyActors[0].modelKey !== "orbital_system" ||
+  renderer.choreographyActors[0].parts.models
+    .apollo_lunar_module.visible
+) {
+  throw new Error(
+    "The Apollo-specific model leaked into another orbital event.",
+  );
+}
 const firstOrbitPose = orbitPoseSignature();
 renderEvent({ ...animatedOrbitEvent, phase: 0.62 });
 const secondOrbitPose = orbitPoseSignature();

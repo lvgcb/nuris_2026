@@ -34,6 +34,7 @@ export const PUBLIC_FILE_PATHS = Object.freeze([
   "assets/models/industry.glb",
   "assets/models/institution.glb",
   "assets/models/orbital.glb",
+  "assets/models/apollo-lunar-module.glb",
   "assets/models/health.glb",
   "assets/models/ruins.glb",
 ]);

@@ -31,6 +31,12 @@
     "population_emergence",
     "population_flow",
   ]);
+  const CHOREOGRAPHY_EVENT_MODEL_VARIANTS = Object.freeze({
+    "T3-079": Object.freeze({
+      modelKey: "apollo_lunar_module",
+      actorLimit: 3,
+    }),
+  });
   const CHOREOGRAPHY_SCENE_PROFILES = Object.freeze({
     planetary_fragments: Object.freeze({
       form: "fragment",
@@ -2514,11 +2520,11 @@
       this.choreographyActorGroup.visible = false;
       this.genericEventGroup.add(this.choreographyActorGroup);
       const preloadedModels = window.WORLD_MODEL_LIBRARY || {};
-      const choreographyModelEntries = Object.keys(
-        CHOREOGRAPHY_SCENE_PROFILES,
-      ).flatMap((scene) => (
-        preloadedModels[scene]?.isBufferGeometry
-          ? [[scene, preloadedModels[scene]]]
+      const choreographyModelEntries = Object.entries(
+        preloadedModels,
+      ).flatMap(([modelKey, geometry]) => (
+        geometry?.isBufferGeometry
+          ? [[modelKey, geometry]]
           : []
       ));
       this.choreographyModelGeometries = Object.fromEntries(
@@ -2690,21 +2696,22 @@
             this.choreographySkeletons.push(humanModel.skeleton);
           }
           const models = Object.fromEntries(
-            choreographyModelEntries.map(([scene, geometry]) => {
+            choreographyModelEntries.map(([modelKey, geometry]) => {
               const model =
-                CHOREOGRAPHY_HUMAN_SCENES.has(scene) && humanModel
+                CHOREOGRAPHY_HUMAN_SCENES.has(modelKey) && humanModel
                   ? humanModel
                   : new THREE.Mesh(
                       geometry,
-                      scene === "orbital_system"
+                      modelKey === "orbital_system" ||
+                        modelKey === "apollo_lunar_module"
                         ? coreMaterial
-                        : scene === "cell_colony"
+                        : modelKey === "cell_colony"
                           ? haloMaterial
                           : solidMaterial,
                     );
-              model.name = `choreography-model-${scene}`;
+              model.name = `choreography-model-${modelKey}`;
               model.position.z = 0.006;
-              return [scene, model];
+              return [modelKey, model];
             }),
           );
 
@@ -2752,6 +2759,7 @@
             haloMaterial,
             active: false,
             hasDetailedModel: false,
+            modelKey: null,
             placement: "global",
             form: "cell",
             normal: new THREE.Vector3(0, 0, 1),
@@ -3483,6 +3491,7 @@
       for (const actor of this.choreographyActors) {
         actor.active = false;
         actor.hasDetailedModel = false;
+        actor.modelKey = null;
         actor.group.visible = false;
         actor.routeEntry = null;
       }
@@ -3505,11 +3514,16 @@
           CHOREOGRAPHY_ACTOR_LIMIT,
         ),
       );
+      const eventModelVariant =
+        choreography.scene === "orbital_system"
+          ? CHOREOGRAPHY_EVENT_MODEL_VARIANTS[event.id]
+          : null;
       this.choreographyActorCount = Math.min(
         requestedDensity,
         this.choreographyForcedDisplacement
           ? 10
-          : CHOREOGRAPHY_ACTOR_LIMIT,
+          : eventModelVariant?.actorLimit ??
+            CHOREOGRAPHY_ACTOR_LIMIT,
       );
       const tone =
         GENERIC_EVENT_TONES[event?.tone] ||
@@ -3535,13 +3549,20 @@
         actor.form = this.choreographyForcedDisplacement
           ? "population"
           : profile.form;
+        const variantModelKey = eventModelVariant?.modelKey;
+        actor.modelKey =
+          index === 0 &&
+          variantModelKey &&
+          actor.parts.models[variantModelKey]
+            ? variantModelKey
+            : choreography.scene;
         setEventVolumeColor(actor.solidMaterial, solidColor);
         setEventVolumeColor(actor.coreMaterial, coreColor);
         setEventVolumeColor(actor.haloMaterial, solidColor);
         this.configureChoreographyActorForm(
           actor,
           actor.form,
-          choreography.scene,
+          actor.modelKey,
         );
         actor.yaw =
           (choreographyUnit(event.id, index, 1) - 0.5) *
@@ -4340,7 +4361,7 @@
     }
 
     updateChoreographyModelMotion(actor, scene, actorPhase) {
-      const model = actor.parts.models[scene];
+      const model = actor.parts.models[actor.modelKey || scene];
       if (!model?.visible) return;
 
       const motionEnabled = this.earthUniforms.uMotion.value > 0.5;

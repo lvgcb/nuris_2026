@@ -1,10 +1,10 @@
 # Choreography models
 
-These 19 local GLB files give every choreography scene a recognizable subject:
+These 20 local GLB files give every choreography scene a recognizable subject:
 planet, terrain, wave, iceberg, cloud, cell, tree, person, tool, cargo, book,
 ship, satellite, settlement, farm, factory, civic building, first-aid kit, or
-ruins. Population scenes share the person, and contraction/damage scenes share
-the ruins.
+ruins. Apollo 11 adds an event-specific NASA lunar module. Population scenes
+share the person, and contraction/damage scenes share the ruins.
 
 At runtime the loader merges each model into shared geometry and uses
 actor-local event materials. The person geometry is procedurally skinned so
@@ -15,3 +15,7 @@ and a smaller bounded ensemble that honors the authored 6–18 actor density;
 procedural forms remain available only when an asset cannot be loaded. Source
 pages and licenses are recorded in
 [`../ATTRIBUTION.md`](../ATTRIBUTION.md).
+
+For Apollo 11, only the largest hero actor swaps to the lunar module; two small
+supporting actors remain satellites. Other Space Age events continue to use the
+generic satellite model.

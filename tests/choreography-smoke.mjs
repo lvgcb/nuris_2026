@@ -263,6 +263,7 @@ const requiredPublicFiles = [
   "assets/models/industry.glb",
   "assets/models/institution.glb",
   "assets/models/orbital.glb",
+  "assets/models/apollo-lunar-module.glb",
   "assets/models/health.glb",
   "assets/models/ruins.glb",
 ];
@@ -302,7 +303,11 @@ if (modelBytes > 2_500_000) {
   throw new Error("The hybrid 3D model payload exceeds its 2.5 MB budget.");
 }
 globalThis.self = globalThis;
-const [THREE, { GLTFLoader }, { flattenModel }] = await Promise.all([
+const [
+  THREE,
+  { GLTFLoader },
+  { MODEL_SPECS, flattenModel },
+] = await Promise.all([
   import("../vendor/three.module.min.js"),
   import("../vendor/addons/loaders/GLTFLoader.js"),
   import("../model-library.js"),
@@ -436,6 +441,40 @@ for (const modelFile of modelFiles) {
         "The human asset no longer matches its articulated rig.",
       );
     }
+  }
+  if (modelFile === "assets/models/apollo-lunar-module.glb") {
+    const spec = MODEL_SPECS.apollo_lunar_module;
+    const authoredModel = flattenModel(
+      sourceModel.scene,
+      spec.height,
+      spec.span,
+      spec.colors,
+    );
+    const authoredPosition = authoredModel.getAttribute("position");
+    const authoredColor = authoredModel.getAttribute("color");
+    const authoredPalette = new Set();
+    for (let index = 0; index < authoredColor.count; index += 1) {
+      authoredPalette.add(
+        `${authoredColor.getX(index).toFixed(3)}:${authoredColor
+          .getY(index).toFixed(3)}:${authoredColor
+          .getZ(index).toFixed(3)}`,
+      );
+    }
+    const authoredSize = authoredModel.boundingBox.getSize(
+      new THREE.Vector3(),
+    );
+    if (
+      spec.source !== "assets/models/apollo-lunar-module.glb" ||
+      authoredPosition.count < 10_000 ||
+      authoredPalette.size < 4 ||
+      Math.min(authoredSize.x, authoredSize.y, authoredSize.z) < 0.075 ||
+      Math.max(authoredSize.x, authoredSize.y, authoredSize.z) > 0.09
+    ) {
+      throw new Error(
+        "The Apollo lunar module lost its scale or matte part palette.",
+      );
+    }
+    authoredModel.dispose();
   }
   geometry.dispose();
 }
