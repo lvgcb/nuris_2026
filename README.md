@@ -49,7 +49,7 @@ flowchart LR
     C --> E[Canvas 2D fallback]
     F[model-library.js<br/>GLB-модели] --> D
     C --> G[gemini-choreography.js]
-    G --> H[/api/choreography]
+    G --> H["/api/choreography"]
     H --> I[server.mjs<br/>валидация и кеш]
     I --> J[Gemini API]
     I -. fallback .-> G
